@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@color/surface_bg"
@@ -31,40 +32,65 @@
             android:textSize="16sp"
             android:textStyle="bold" />
 
-        <TextView
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/copyLogsButton"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="6dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="6dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="34dp"
+            android:paddingHorizontal="12dp"
             android:text="@string/copy_logs"
+            android:textAllCaps="false"
             android:textColor="@color/accent_blue"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:textSize="13sp"
+            android:textStyle="bold"
+            app:backgroundTint="@color/button_subtle"
+            app:cornerRadius="10dp"
+            app:elevation="0dp"
+            app:strokeColor="@color/divider"
+            app:strokeWidth="1dp" />
 
-        <TextView
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/clearLogsButton"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="6dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="6dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="34dp"
+            android:paddingHorizontal="12dp"
             android:text="@string/clear_logs"
+            android:textAllCaps="false"
             android:textColor="@color/text_secondary"
-            android:textSize="14sp" />
+            android:textSize="13sp"
+            app:backgroundTint="@color/button_subtle"
+            app:cornerRadius="10dp"
+            app:elevation="0dp"
+            app:strokeColor="@color/divider"
+            app:strokeWidth="1dp" />
 
-        <TextView
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/closeLogsButton"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:paddingStart="10dp"
-            android:paddingEnd="2dp"
-            android:paddingVertical="6dp"
+            android:layout_height="34dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="34dp"
+            android:paddingHorizontal="12dp"
             android:text="@string/close_logs"
+            android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="14sp" />
+            android:textSize="13sp"
+            app:backgroundTint="@color/button_subtle"
+            app:cornerRadius="10dp"
+            app:elevation="0dp"
+            app:strokeColor="@color/divider"
+            app:strokeWidth="1dp" />
     </LinearLayout>
 
     <View

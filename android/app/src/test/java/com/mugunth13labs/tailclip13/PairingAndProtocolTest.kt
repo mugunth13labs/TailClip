@@ -181,4 +181,37 @@ class PairingAndProtocolTest {
         assertEquals("fallback.bin", MediaSaver.sanitizeFilename("..", "fallback.bin"))
         assertEquals("fallback.bin", MediaSaver.sanitizeFilename("   ", "fallback.bin"))
     }
+
+    @Test
+    fun configSnapshot_onboardingCompletedDefaultsFalseAndPreservesPairing() {
+        val defaultSnapshot = ConfigSnapshot()
+        assertFalse(defaultSnapshot.onboardingCompleted)
+        assertFalse(defaultSnapshot.isPaired)
+
+        val pairedSnapshot = ConfigSnapshot(
+            host = "100.64.0.12",
+            port = 9913,
+            token = validTokenLower,
+            macName = "MacBook"
+        )
+        assertFalse(pairedSnapshot.onboardingCompleted)
+        assertTrue(pairedSnapshot.isPaired)
+
+        val completed = pairedSnapshot.copy(onboardingCompleted = true)
+        assertTrue(completed.onboardingCompleted)
+        assertTrue(completed.isPaired)
+    }
+
+    @Test
+    fun onboardingStepHelpers_clampAndComputeProgress() {
+        assertEquals(1, OnboardingActivity.clampStep(0))
+        assertEquals(1, OnboardingActivity.clampStep(1))
+        assertEquals(2, OnboardingActivity.clampStep(2))
+        assertEquals(3, OnboardingActivity.clampStep(3))
+        assertEquals(3, OnboardingActivity.clampStep(99))
+
+        assertEquals(33, OnboardingActivity.progressPercentForStep(1))
+        assertEquals(66, OnboardingActivity.progressPercentForStep(2))
+        assertEquals(100, OnboardingActivity.progressPercentForStep(3))
+    }
 }

@@ -12,7 +12,7 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
     private var networkMonitor: TailscaleNetworkMonitor?
     private var clipboardMonitor: ClipboardMonitor?
     private var menuBarController: MenuBarController?
-    private var hudPanel: TransferHUDPanel?
+    private var popoverController: UnifiedPopoverController?
 
     private var sigIntSource: DispatchSourceSignal?
     private var sigTermSource: DispatchSourceSignal?
@@ -47,18 +47,6 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupSignalHandlers()
 
-        let hud = TransferHUDPanel(lastTargetDeviceName: config.lastTargetDeviceName)
-        hud.onRememberTargetName = { [weak self] name in
-            self?.rememberTargetDeviceName(name)
-        }
-        hud.onCancelTransfer = { [weak self] id in
-            self?.server?.cancelTransfer(id: id)
-        }
-        hud.onConfirmSend = { [weak self] item, selection in
-            self?.handleConfirmSend(item: item, selection: selection)
-        }
-        self.hudPanel = hud
-
         currentMemoryBytes = ProcessMetrics.memoryFootprintBytes()
         let menuBar = MenuBarController(
             bindAddress: nil,
@@ -66,16 +54,42 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
             isPaused: config.paused,
             clients: [],
             memoryBytes: currentMemoryBytes,
-            downloadsURL: config.downloadsDirectory,
+            downloadsURL: config.downloadsDirectory
+        )
+        let popover = UnifiedPopoverController(
+            lastTargetDeviceName: config.lastTargetDeviceName,
+            anchorButtonProvider: { [weak menuBar] in
+                menuBar?.statusButton
+            },
             pairingURIProvider: { [weak self] in
                 self?.currentPairingURI() ?? ""
             }
         )
+        popover.onRotateToken = { [weak self] in
+            self?.rotateTokenAndUpdate() ?? ""
+        }
+        popover.onRememberTargetName = { [weak self] name in
+            self?.rememberTargetDeviceName(name)
+        }
+        popover.onCancelTransfer = { [weak self] id in
+            self?.server?.cancelTransfer(id: id)
+        }
+        popover.onConfirmSend = { [weak self] item, selection in
+            self?.handleConfirmSend(item: item, selection: selection)
+        }
+        self.popoverController = popover
+
         menuBar.onTogglePause = { [weak self] in
             self?.setPaused(!(self?.config.paused ?? false))
         }
-        menuBar.onRotateToken = { [weak self] in
-            self?.rotateTokenAndUpdate() ?? ""
+        menuBar.onShowPairingQR = { [weak popover] in
+            popover?.showPairingQR()
+        }
+        menuBar.onMenuWillOpen = { [weak popover] in
+            popover?.handleMenuWillOpen()
+        }
+        menuBar.onMenuDidClose = { [weak popover] in
+            popover?.handleMenuDidClose()
         }
         menuBar.onOpenDownloads = { [weak self] in
             guard let self else { return }
@@ -262,7 +276,7 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         case .image(let data, let mime, let filename, _):
             guard !clients.isEmpty else { return }
             let item = HUDConfirmItem(content: .image(data: data, filename: filename, mime: mime))
-            hudPanel?.showConfirm(item: item, clients: clients)
+            popoverController?.showConfirm(item: item, clients: clients)
 
         case .file(let urls, let stagedData, let filename, let mime, let size, _):
             guard !clients.isEmpty else { return }
@@ -278,37 +292,48 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
                 let item = HUDConfirmItem(
                     content: .file(urls: urls, stagedData: nil, filename: filename, mime: mime, size: size)
                 )
-                hudPanel?.showConfirm(item: item, clients: clients)
+                popoverController?.showConfirm(item: item, clients: clients)
             }
         }
     }
 
     private func handleConfirmSend(item: HUDConfirmItem, selection: HUDTargetSelection) {
-        guard let server else { return }
+        guard let server else {
+            popoverController?.hide()
+            return
+        }
         let targetIDs = selection.sessionIDs
-        guard !targetIDs.isEmpty else { return }
+        guard !targetIDs.isEmpty else {
+            popoverController?.hide()
+            return
+        }
 
+        var didStage = false
         switch item.content {
         case .image(let data, let filename, let mime):
-            _ = server.stageAndOffer(
+            if server.stageAndOffer(
                 kind: .image,
                 payload: .data(data: data, filename: filename, mime: mime),
                 targetSessionIDs: targetIDs
-            )
+            ) != nil {
+                didStage = true
+            }
 
         case .file(let urls, let stagedData, let filename, let mime, _):
             if let stagedData {
-                _ = server.stageAndOffer(
+                if server.stageAndOffer(
                     kind: .file,
                     payload: .data(data: stagedData, filename: filename, mime: mime),
                     targetSessionIDs: targetIDs
-                )
+                ) != nil {
+                    didStage = true
+                }
             } else {
                 for url in urls {
                     let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
                     let fileSize = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
                     let fileMime = ClipboardMonitor.mimeType(for: url)
-                    _ = server.stageAndOffer(
+                    if server.stageAndOffer(
                         kind: .file,
                         payload: .file(
                             url: url,
@@ -318,9 +343,15 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
                             deleteAfterCompletion: false
                         ),
                         targetSessionIDs: targetIDs
-                    )
+                    ) != nil {
+                        didStage = true
+                    }
                 }
             }
+        }
+
+        if !didStage {
+            popoverController?.hide()
         }
     }
 
@@ -335,7 +366,7 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
                 isPaused: self.config.paused,
                 clients: clients
             )
-            self.hudPanel?.updateConnectedClients(clients)
+            self.popoverController?.updateConnectedClients(clients)
         }
     }
 
@@ -361,13 +392,13 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
 
     func serverDidUpdateTransferProgress(_ progress: TransferProgress) {
         DispatchQueue.main.async { [weak self] in
-            self?.hudPanel?.showProgress(progress)
+            self?.popoverController?.showProgress(progress)
         }
     }
 
     func serverDidFinishTransfer(_ outcome: TransferOutcome) {
         DispatchQueue.main.async { [weak self] in
-            self?.hudPanel?.showOutcome(outcome)
+            self?.popoverController?.showOutcome(outcome)
         }
     }
 
@@ -471,7 +502,7 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         memoryTimer = nil
         clipboardMonitor?.stop()
         networkMonitor?.stop()
-        hudPanel?.hide()
+        popoverController?.hide()
         stopHTTPServer()
         controlServer?.stop()
     }

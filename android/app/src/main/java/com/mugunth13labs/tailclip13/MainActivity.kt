@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.transition.TransitionManager
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -28,6 +29,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.button.MaterialButton
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -39,15 +41,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var config: TailClipConfig
 
     private lateinit var rootContainer: ViewGroup
-    private lateinit var logsButton: TextView
+    private lateinit var logsButton: MaterialButton
     private lateinit var statusDot: View
     private lateinit var statusBadgeText: TextView
     private lateinit var macInfoText: TextView
-    private lateinit var startStopButton: TextView
-    private lateinit var pauseResumeButton: TextView
-    private lateinit var sendClipButton: TextView
+    private lateinit var tailscaleNoticeText: TextView
+    private lateinit var startStopButton: MaterialButton
+    private lateinit var pauseResumeButton: MaterialButton
+    private lateinit var sendClipButton: MaterialButton
 
     private lateinit var autoCopyRow: LinearLayout
+    private lateinit var autoCopyDivider: View
     private lateinit var autoCopyStatusText: TextView
     private lateinit var autoCopyActionText: TextView
 
@@ -55,22 +59,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var transferTitleText: TextView
     private lateinit var transferProgressBar: ProgressBar
     private lateinit var transferStatsText: TextView
-    private lateinit var cancelTransferButton: TextView
+    private lateinit var cancelTransferButton: MaterialButton
     private lateinit var lastOutcomeText: TextView
 
     private lateinit var connectionDetailsHeader: LinearLayout
     private lateinit var connectionDetailsChevron: TextView
     private lateinit var connectionDetailsContainer: LinearLayout
-    private lateinit var scanQrButton: TextView
+    private lateinit var scanQrButton: MaterialButton
     private lateinit var hostInput: EditText
     private lateinit var portInput: EditText
     private lateinit var tokenInput: EditText
     private lateinit var macNameInput: EditText
-    private lateinit var saveManualButton: TextView
+    private lateinit var saveManualButton: MaterialButton
+    private lateinit var setupGuideButton: MaterialButton
 
     private var fieldsPopulated = false
     private var detailsExpanded = true
     private var userToggledDetails = false
+    private var startupChecked = false
     private var lastConnectionState: ConnectionState? = null
     private var pulseAnimator: ObjectAnimator? = null
 
@@ -82,13 +88,19 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        startupChecked = savedInstanceState?.getBoolean(STATE_STARTUP_CHECKED, false) ?: false
+
         config = TailClipConfig(this)
         bindViews()
         setupListeners()
         observeState()
         updateAutoCopyRow()
-        requestNotificationPermissionIfNeeded()
         handleDeepLinkIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_STARTUP_CHECKED, startupChecked)
     }
 
     override fun onResume() {
@@ -114,11 +126,13 @@ class MainActivity : AppCompatActivity() {
         statusDot = findViewById(R.id.statusDot)
         statusBadgeText = findViewById(R.id.statusBadgeText)
         macInfoText = findViewById(R.id.macInfoText)
+        tailscaleNoticeText = findViewById(R.id.tailscaleNoticeText)
         startStopButton = findViewById(R.id.startStopButton)
         pauseResumeButton = findViewById(R.id.pauseResumeButton)
         sendClipButton = findViewById(R.id.sendClipButton)
 
         autoCopyRow = findViewById(R.id.autoCopyRow)
+        autoCopyDivider = findViewById(R.id.autoCopyDivider)
         autoCopyStatusText = findViewById(R.id.autoCopyStatusText)
         autoCopyActionText = findViewById(R.id.autoCopyActionText)
 
@@ -138,6 +152,7 @@ class MainActivity : AppCompatActivity() {
         tokenInput = findViewById(R.id.tokenInput)
         macNameInput = findViewById(R.id.macNameInput)
         saveManualButton = findViewById(R.id.saveManualButton)
+        setupGuideButton = findViewById(R.id.setupGuideButton)
 
         setDetailsExpanded(expanded = true, animate = false)
     }
@@ -184,6 +199,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         autoCopyRow.setOnClickListener {
+            if (!BuildConfig.HAS_AUTO_COPY) return@setOnClickListener
             runCatching {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }.onFailure {
@@ -217,6 +233,10 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, err.message ?: "Invalid pairing settings", Toast.LENGTH_LONG).show()
             }
         }
+
+        setupGuideButton.setOnClickListener {
+            launchOnboarding(startStep = 1)
+        }
     }
 
     private fun observeState() {
@@ -231,6 +251,15 @@ class MainActivity : AppCompatActivity() {
                             portInput.setText(snapshot.port.toString())
                             tokenInput.setText(snapshot.token)
                             macNameInput.setText(snapshot.macName)
+                        }
+                        if (!startupChecked) {
+                            startupChecked = true
+                            val deepLink = isPairingDeepLink(intent)
+                            if (!deepLink && (!snapshot.onboardingCompleted || !snapshot.isPaired)) {
+                                launchOnboarding(startStep = 1)
+                            } else {
+                                requestNotificationPermissionIfNeeded()
+                            }
                         }
                     }
                 }
@@ -290,6 +319,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val showTailscaleNotice = state.connectionState == ConnectionState.NOT_PAIRED ||
+            state.connectionState == ConnectionState.DISCONNECTED
+        tailscaleNoticeText.visibility = if (showTailscaleNotice) View.VISIBLE else View.GONE
+
         // Auto-collapse Connection Details on entering CONNECTED unless user manually toggled it;
         // auto-expand when NOT_PAIRED.
         if (state.connectionState != lastConnectionState) {
@@ -302,10 +335,23 @@ class MainActivity : AppCompatActivity() {
             lastConnectionState = state.connectionState
         }
 
-        startStopButton.text = if (state.serviceRunning) {
-            getString(R.string.stop_service)
+        if (state.serviceRunning) {
+            startStopButton.text = getString(R.string.stop_service)
+            startStopButton.backgroundTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(this, R.color.button_subtle)
+            )
+            startStopButton.strokeColor = ColorStateList.valueOf(
+                ContextCompat.getColor(this, R.color.divider)
+            )
+            startStopButton.strokeWidth = dpToPx(1f)
+            startStopButton.setTextColor(ContextCompat.getColor(this, R.color.status_disconnected))
         } else {
-            getString(R.string.start_service)
+            startStopButton.text = getString(R.string.start_service)
+            startStopButton.backgroundTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(this, R.color.accent_blue)
+            )
+            startStopButton.strokeWidth = 0
+            startStopButton.setTextColor(ContextCompat.getColor(this, R.color.white))
         }
 
         pauseResumeButton.isEnabled = state.isPaired
@@ -347,6 +393,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateAutoCopyRow() {
+        if (!BuildConfig.HAS_AUTO_COPY) {
+            autoCopyRow.visibility = View.GONE
+            autoCopyDivider.visibility = View.GONE
+            return
+        }
+        autoCopyRow.visibility = View.VISIBLE
+        autoCopyDivider.visibility = View.VISIBLE
         val enabled = ClipboardAccessibilityService.isEnabledInSettings(this)
         if (enabled) {
             autoCopyStatusText.text = getString(R.string.auto_copy_active)
@@ -396,9 +449,9 @@ class MainActivity : AppCompatActivity() {
 
         val logTextView = sheetView.findViewById<TextView>(R.id.debugLogText)
         val scrollView = sheetView.findViewById<ScrollView>(R.id.logsScrollView)
-        val copyBtn = sheetView.findViewById<TextView>(R.id.copyLogsButton)
-        val clearBtn = sheetView.findViewById<TextView>(R.id.clearLogsButton)
-        val closeBtn = sheetView.findViewById<TextView>(R.id.closeLogsButton)
+        val copyBtn = sheetView.findViewById<MaterialButton>(R.id.copyLogsButton)
+        val clearBtn = sheetView.findViewById<MaterialButton>(R.id.clearLogsButton)
+        val closeBtn = sheetView.findViewById<MaterialButton>(R.id.closeLogsButton)
 
         val collectorJob = lifecycleScope.launch {
             DebugEventLog.entries.collectLatest { entries ->
@@ -432,6 +485,13 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    private fun launchOnboarding(startStep: Int) {
+        val onboardingIntent = Intent(this, OnboardingActivity::class.java).apply {
+            putExtra(OnboardingActivity.EXTRA_START_STEP, startStep)
+        }
+        startActivity(onboardingIntent)
+    }
+
     private fun launchQrScanner() {
         val options = GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
@@ -458,6 +518,11 @@ class MainActivity : AppCompatActivity() {
                     Toast.LENGTH_LONG
                 ).show()
             }
+    }
+
+    private fun isPairingDeepLink(intent: Intent?): Boolean {
+        val uri = intent?.data ?: return false
+        return uri.scheme == "tailclip13" && uri.host == "pair"
     }
 
     private fun handleDeepLinkIntent(intent: Intent?) {
@@ -516,5 +581,17 @@ class MainActivity : AppCompatActivity() {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    private fun dpToPx(dp: Float): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            dp,
+            resources.displayMetrics
+        ).toInt()
+    }
+
+    companion object {
+        private const val STATE_STARTUP_CHECKED = "state_startup_checked"
     }
 }

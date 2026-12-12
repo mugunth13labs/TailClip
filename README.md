@@ -1,5 +1,7 @@
 # TailClip13
 
+> **Prerequisite — Tailscale Required:** TailClip13 communicates exclusively over your private **Tailscale** network. Before using TailClip13, install Tailscale on **both your Mac and your Android device** and sign into the **same Tailscale network (tailnet)**.
+
 Ultra-lean, native clipboard, image, and file sync connecting **macOS** (`TailClip13.app` / `tailclip13`) and **Android** (`com.mugunth13labs.tailclip13`) directly over your existing **Tailscale** network.
 
 ---
@@ -21,9 +23,9 @@ TailClip13 reuses your host's active Tailscale interface (`100.64.0.0/10` + Magi
 
 ---
 
-## macOS App, MenuBar, HUD & CLI (`macos/`)
+## macOS App, Menu Bar, Unified Popover & CLI (`macos/`)
 
-Zero third-party Swift dependencies (macOS 14+, Apple frameworks only: `AppKit`, `Network`, `CryptoKit`, `CoreImage`, `Carbon`, `UniformTypeIdentifiers`, `LSUIElement=true`).
+Zero third-party Swift dependencies (macOS 14+, Apple frameworks only: `AppKit`, `Network`, `CryptoKit`, `CoreImage`, `UniformTypeIdentifiers`, `LSUIElement=true`), requiring zero Accessibility permissions on macOS.
 
 ### Build & Run (Dev)
 
@@ -46,15 +48,14 @@ tailclip13 toggle          # Toggle pause state
 tailclip13 daemon          # Run foreground LSUIElement agent (used by .app / Homebrew service)
 ```
 
-### Menu Bar & Transfer HUD
+### Menu Bar & Unified `NSPopover`
 
-- **Menu Bar (`doc.on.clipboard`):** Shows Tailscale/connection status, current RAM usage (updated every 13s), connected Android devices, Pause/Resume toggle, `CoreImage` QR pairing popover, Open Downloads, and Quit.
-- **Transfer HUD (`NSPanel`):** Non-activating frosted-glass overlay in the top-right corner with three states:
-  1. **Confirm** (~5s auto-dismiss, pauses on hover/device cycling): shows preview/filename/size, `◀ Device ▶` / `All (N)` target chooser with low-space warning and last-target memory, plus global Carbon hotkeys requiring zero Accessibility permissions:
-     - `⌃⇧Return` — Send
-     - `⌃⇧←` / `⌃⇧→` — Cycle target device / `All (N)`
-  2. **Live Progress** (`↑ Sending` / `↓ Receiving` at ~10 Hz with `%`, `MB / Total MB`, and Cancel).
-  3. **Done / Error** (~2.5s toast).
+- **Menu Bar (`C.` icon, `NSMenu`):** Shows Tailscale/connection status (including a clear `"Tailscale required — connect this Mac to Tailscale"` notice whenever Tailscale is disconnected), current RAM usage (updated every 13s), connected Android devices with free storage space, Pause/Resume toggle, **Show Pairing QR…**, Open Downloads, and Quit.
+- **Unified `NSPopover` (anchored to the Menu Bar `C.` icon):** Handles all interactive states in one native macOS popover:
+  1. **Confirm Send** (~6s auto-dismiss, pausing on mouse hover or while the destination dropdown / `NSMenu` is open): displays a rounded preview thumbnail + filename + size, a full-width `"To:"` `NSPopUpButton` device dropdown (`All Devices (N)` plus each connected Android device, with free-space readout / orange low-space warning and remembered target), and **Dismiss** / primary **Send** buttons with a native `NSAnimationContext` send transition.
+  2. **Live Progress** (`↑ Sending` / `↓ Receiving` at ~10 Hz with `%`, `MB / Total MB`, and Cancel; remains open until completion or cancellation).
+  3. **Done / Error Toast** (auto-closes cleanly after ~2.5s).
+  4. **Pairing QR** (`210x210` `CoreImage` QR code, selectable monospaced URI, Copy Pairing URI, Rotate Token, and `"Both devices must be on the same Tailscale network"` footer).
 - **Inbound Destinations on Mac:**
   - Plain text (`<= 1 MB`) → macOS pasteboard
   - Images → macOS pasteboard **and** saved to `~/Downloads/` (preserving original filename)
@@ -67,7 +68,7 @@ tailclip13 daemon          # Run foreground LSUIElement agent (used by .app / Ho
 All local packaging artifacts are written strictly to the gitignored repo-local `build/` directory.
 
 ```bash
-# 1. Build release binary + procedural AppIcon.icns + build/TailClip13.app
+# 1. Build release binary + AppIcon.icns + build/TailClip13.app
 ./scripts/bundle-app.sh
 
 # 2. Package build/TailClip13.app + /Applications symlink into build/TailClip13.dmg
@@ -76,7 +77,7 @@ All local packaging artifacts are written strictly to the gitignored repo-local 
 
 ### Homebrew Formula (`Formula/tailclip13.rb`)
 
-Builds `TailClip13.app` from source (`swift build -c release --disable-sandbox`), installs it into `prefix`, symlinks `bin/tailclip13`, and defines a `service` block with `process_type :interactive` so `launchd` runs inside the `Aqua` GUI session with `NSApplication`, `NSPasteboard`, and `NSPanel` access.
+Builds `TailClip13.app` from source (`swift build -c release --disable-sandbox`), installs it into `prefix`, symlinks `bin/tailclip13`, and defines a `service` block with `process_type :interactive` so `launchd` runs inside the `Aqua` GUI session with `NSApplication`, `NSPasteboard`, and `NSPopover` access.
 
 ```bash
 # Validate Formula syntax read-only
@@ -87,19 +88,35 @@ ruby -c Formula/tailclip13.rb
 
 ## Android Client (`android/`)
 
-Lean Kotlin Android client (`com.mugunth13labs.tailclip13`, `minSdk 26`, `targetSdk 35`):
+Lean Kotlin Android client (`com.mugunth13labs.tailclip13`, `minSdk 26`, `targetSdk 35`) styled in a clean `#FFFFFF` macOS light theme with `MaterialButton` controls, slide-up Debug Event Logs, and auto-collapsing Connection Details:
 
 - **Dependencies:** OkHttp, Google Code Scanner (`play-services-code-scanner`, zero camera permission), Kotlin Coroutines, and Jetpack `DataStore` + Android Keystore `AES/GCM/NoPadding` (no deprecated `EncryptedSharedPreferences`).
-- **Background & Share Trampoline:** `SyncService` (`foregroundServiceType="dataSync"`) maintains the auto-reconnecting WebSocket and ongoing progress notifications (`%`, `MB / Total MB`, Cancel). `ShareActivity` acts as a translucent foreground trampoline for `ACTION_SEND` / `ACTION_SEND_MULTIPLE` (`text/*`, `image/*`, `*/*`), handing URIs directly to `startForegroundService()`.
-- **Destinations:** Text → Android clipboard; Images → `MediaStore` `Pictures/TailClip13` + `FileProvider` clipboard URI; Files → `Downloads/TailClip13` + tap-to-open notification. Includes an optional `QuickTileService` for Pause/Resume.
+- **3-Step Guided Onboarding:** Automatically opens on first launch (and is re-openable anytime from **Setup Guide** in Connection Details):
+  1. **Step 1 — Tailscale Required:** Live VPN interface check (`TRANSPORT_VPN` status badge) and an **Open Tailscale** shortcut so both devices are confirmed on the same tailnet.
+  2. **Step 2 — Pair with Your Mac:** 1-tap **Scan Mac QR Code** plus a collapsible **Enter Manually** fallback.
+  3. **Step 3 — Background & Auto-Copy:** Checklist for **Notifications** (`POST_NOTIFICATIONS` on Android 13+), **Unrestricted Battery**, and (`full` flavor only) **Auto-Copy** with a 2-step **Restricted Settings + Accessibility** guide.
+- **Dual Flavors (`full` vs `standard`):**
+  - **`full` (`tailclip13-full-release.apk`):** Includes `ClipboardAccessibilityService` for automatic Copy → Mac sync alongside Share menu and 1-tap **Send Clip**.
+  - **`standard` (`tailclip13-standard-release.apk`):** Omits `ClipboardAccessibilityService` and `BIND_ACCESSIBILITY_SERVICE` from its manifest; syncs via Android's **Share** menu, **Send Clip** button, and Quick Settings tile. Recommended if you prefer zero Accessibility permissions.
+- **Sideloading Note (Samsung Auto Blocker & Google Play Protect):**
+  - On Samsung Galaxy devices (One UI 6+), **Auto Blocker** can prevent APK sideloading or Restricted Settings access until temporarily disabled or allowed.
+  - On Android 13–15, **Google Play Protect** may prompt a one-time scan when sideloading, and enabling Auto-Copy in the `full` APK requires one-time **Allow restricted settings** (App Info → `⋮` top-right). Prefer zero Accessibility permissions? Install **`tailclip13-standard-release.apk`**.
+- **Background, Share & Destinations:** `SyncService` (`foregroundServiceType="dataSync"`) maintains the auto-reconnecting WebSocket and ongoing progress notifications (`%`, `MB / Total MB`, Cancel). `ShareActivity` handles `ACTION_SEND` / `ACTION_SEND_MULTIPLE` (`text/*`, `image/*`, `*/*`). Legacy `WRITE_EXTERNAL_STORAGE` is removed; destinations use Android clipboard, `MediaStore` (`Pictures/TailClip13`), and `Downloads/TailClip13`.
+- **Network Security Config (`network_security_config.xml`):** Replaces global `usesCleartextTraffic="true"` with `android:networkSecurityConfig="@xml/network_security_config"`, explicitly allowing `*.ts.net` MagicDNS and pairing `<base-config cleartextTrafficPermitted="true">` because Android's `<domain-config>` XML does not support CIDR blocks (`100.64.0.0/10`) or wildcard IPs (`100.*`) for raw Tailscale IPv4 (`100.x.y.z`) HTTP/WS connections.
 
-### One-Command APK Build
+### Build, Test & Release Signing
 
 Requires **JDK 17+** and **Android SDK 35** (`ANDROID_HOME` configured):
 
 ```bash
-cd android && ./gradlew assembleDebug
+cd android
+./gradlew testFullDebugUnitTest testStandardDebugUnitTest
+./gradlew assembleFullRelease assembleStandardRelease
 ```
+
+Release builds (`isDebuggable = false`, R8 `isMinifyEnabled = true`, `isShrinkResources = true`) read optional signing environment variables (`TAILCLIP13_KEYSTORE_PATH`, `TAILCLIP13_KEYSTORE_TYPE` defaulting to `PKCS12`, `TAILCLIP13_KEYSTORE_PASSWORD`, `TAILCLIP13_KEY_ALIAS`, `TAILCLIP13_KEY_PASSWORD`) and fall back cleanly to `android/app/debug.keystore` when unset.
+
+See [`android/README.md`](android/README.md) for full Android setup, flavor details, and CI artifact outputs.
 
 ---
 
@@ -118,7 +135,7 @@ All runtime paths and bindings are injectable so tests run with zero side effect
 
 ```bash
 # macOS unit tests (uses MockPasteboardProvider + mktemp -d + 127.0.0.1:0)
-cd macos && swift test
+cd macos && swift test -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 
 # Shell & Homebrew syntax checks
 bash -n scripts/bundle-app.sh scripts/build-dmg.sh

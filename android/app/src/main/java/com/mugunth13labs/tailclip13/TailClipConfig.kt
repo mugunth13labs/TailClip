@@ -37,7 +37,8 @@ data class ConfigSnapshot(
     val port: Int = TailClipConfig.DEFAULT_PORT,
     val token: String = "",
     val macName: String = "",
-    val paused: Boolean = false
+    val paused: Boolean = false,
+    val onboardingCompleted: Boolean = false
 ) {
     val isPaired: Boolean
         get() = host.isNotBlank() &&
@@ -55,6 +56,7 @@ class TailClipConfig(private val context: Context) {
         val port = prefs[KEY_PORT] ?: DEFAULT_PORT
         val macName = prefs[KEY_MAC_NAME].orEmpty()
         val paused = prefs[KEY_PAUSED] ?: false
+        val onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: false
         val encToken = prefs[KEY_TOKEN_ENC]
         val iv = prefs[KEY_TOKEN_IV]
         val token = if (!encToken.isNullOrEmpty() && !iv.isNullOrEmpty()) {
@@ -67,7 +69,8 @@ class TailClipConfig(private val context: Context) {
             port = port,
             token = token,
             macName = macName,
-            paused = paused
+            paused = paused,
+            onboardingCompleted = onboardingCompleted
         )
     }
 
@@ -88,6 +91,12 @@ class TailClipConfig(private val context: Context) {
     suspend fun setPaused(paused: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_PAUSED] = paused
+        }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ONBOARDING_COMPLETED] = completed
         }
     }
 
@@ -157,6 +166,7 @@ class TailClipConfig(private val context: Context) {
         private val KEY_PORT = intPreferencesKey("port")
         private val KEY_MAC_NAME = stringPreferencesKey("mac_name")
         private val KEY_PAUSED = booleanPreferencesKey("paused")
+        private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         private val KEY_TOKEN_ENC = stringPreferencesKey("token_enc")
         private val KEY_TOKEN_IV = stringPreferencesKey("token_iv")
 

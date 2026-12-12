@@ -17,6 +17,18 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    flavorDimensions += "edition"
+    productFlavors {
+        create("full") {
+            dimension = "edition"
+            buildConfigField("boolean", "HAS_AUTO_COPY", "true")
+        }
+        create("standard") {
+            dimension = "edition"
+            buildConfigField("boolean", "HAS_AUTO_COPY", "false")
+        }
+    }
+
     signingConfigs {
         getByName("debug") {
             storeFile = file("debug.keystore")
@@ -25,6 +37,22 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        create("release") {
+            val envKeystore = System.getenv("TAILCLIP13_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+            if (envKeystore != null) {
+                storeFile = file(envKeystore)
+                storeType = System.getenv("TAILCLIP13_KEYSTORE_TYPE")?.takeIf { it.isNotBlank() } ?: "PKCS12"
+                storePassword = System.getenv("TAILCLIP13_KEYSTORE_PASSWORD").orEmpty()
+                keyAlias = System.getenv("TAILCLIP13_KEY_ALIAS").orEmpty()
+                keyPassword = System.getenv("TAILCLIP13_KEY_PASSWORD").orEmpty()
+            } else {
+                storeFile = file("debug.keystore")
+                storeType = "PKCS12"
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildTypes {
@@ -32,7 +60,10 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            isMinifyEnabled = false
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -51,6 +82,7 @@ android {
 
     buildFeatures {
         viewBinding = false
+        buildConfig = true
     }
 
     testOptions {

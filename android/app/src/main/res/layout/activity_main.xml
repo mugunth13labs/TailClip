@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/surface_bg"
@@ -30,17 +31,25 @@
                 android:textSize="24sp"
                 android:textStyle="bold" />
 
-            <TextView
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/logsButton"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="6dp"
+                android:layout_height="36dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="36dp"
+                android:paddingHorizontal="14dp"
                 android:text="@string/logs_button"
+                android:textAllCaps="false"
                 android:textColor="@color/accent_blue"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:textSize="14sp"
+                android:textStyle="bold"
+                app:backgroundTint="@color/button_subtle"
+                app:cornerRadius="10dp"
+                app:elevation="0dp"
+                app:strokeColor="@color/divider"
+                app:strokeWidth="1dp" />
         </LinearLayout>
 
         <!-- Primary Status -->
@@ -77,55 +86,97 @@
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
-        <!-- Plain inline action bar -->
+        <TextView
+            android:id="@+id/tailscaleNoticeText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/tailscale_notice_subtle"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <!-- Primary Action Bar -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="16dp"
             android:orientation="horizontal">
 
-            <TextView
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/startStopButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="?attr/selectableItemBackground"
-                android:paddingVertical="8dp"
-                android:paddingEnd="18dp"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1.1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
+                android:minHeight="42dp"
+                android:paddingHorizontal="10dp"
                 android:text="@string/start_service"
-                android:textColor="@color/accent_blue"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:textAllCaps="false"
+                android:textColor="@color/white"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                app:backgroundTint="@color/accent_blue"
+                app:cornerRadius="10dp"
+                app:elevation="0dp" />
 
-            <TextView
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/pauseResumeButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="?attr/selectableItemBackground"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="8dp"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="0.9"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
+                android:minHeight="42dp"
+                android:paddingHorizontal="10dp"
                 android:text="@string/pause_sync"
+                android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp" />
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                app:backgroundTint="@color/button_subtle"
+                app:cornerRadius="10dp"
+                app:elevation="0dp"
+                app:strokeColor="@color/divider"
+                app:strokeWidth="1dp" />
 
-            <TextView
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/sendClipButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="?attr/selectableItemBackground"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="8dp"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
+                android:minHeight="42dp"
+                android:paddingHorizontal="10dp"
                 android:text="@string/send_clip"
+                android:textAllCaps="false"
                 android:textColor="@color/accent_blue"
-                android:textSize="15sp" />
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                app:backgroundTint="@color/button_subtle"
+                app:cornerRadius="10dp"
+                app:elevation="0dp"
+                app:strokeColor="@color/divider"
+                app:strokeWidth="1dp" />
         </LinearLayout>
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="16dp"
             android:background="@color/divider" />
 
-        <!-- Auto-Copy (Accessibility) Row -->
+        <!-- Auto-Copy (Accessibility, full flavor only) -->
         <LinearLayout
             android:id="@+id/autoCopyRow"
             android:layout_width="match_parent"
@@ -150,10 +201,12 @@
                 android:layout_height="wrap_content"
                 android:text="@string/auto_copy_enable"
                 android:textColor="@color/accent_blue"
-                android:textSize="14sp" />
+                android:textSize="14sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <View
+            android:id="@+id/autoCopyDivider"
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:background="@color/divider" />
@@ -189,7 +242,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="6dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -201,17 +254,25 @@
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
-                <TextView
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/cancelTransferButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="4dp"
+                    android:layout_height="34dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="34dp"
+                    android:paddingHorizontal="12dp"
                     android:text="@string/cancel_transfer"
+                    android:textAllCaps="false"
                     android:textColor="@color/status_disconnected"
                     android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/button_subtle"
+                    app:cornerRadius="10dp"
+                    app:elevation="0dp"
+                    app:strokeColor="@color/divider"
+                    app:strokeWidth="1dp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -264,21 +325,26 @@
             android:orientation="vertical"
             android:paddingTop="4dp">
 
-            <TextView
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/scanQrButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="?attr/selectableItemBackground"
-                android:paddingVertical="10dp"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="46dp"
                 android:text="@string/scan_qr"
-                android:textColor="@color/accent_blue"
+                android:textAllCaps="false"
+                android:textColor="@color/white"
                 android:textSize="15sp"
-                android:textStyle="bold" />
+                android:textStyle="bold"
+                app:backgroundTint="@color/accent_blue"
+                app:cornerRadius="10dp"
+                app:elevation="0dp" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="16dp"
                 android:text="@string/manual_pairing_title"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp"
@@ -337,17 +403,53 @@
                 android:textColorHint="@color/text_secondary"
                 android:textSize="14sp" />
 
-            <TextView
-                android:id="@+id/saveManualButton"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:background="?attr/selectableItemBackground"
-                android:paddingVertical="10dp"
-                android:text="@string/save_pairing"
-                android:textColor="@color/accent_blue"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/saveManualButton"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="42dp"
+                    android:text="@string/save_pairing"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent_blue"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/button_subtle"
+                    app:cornerRadius="10dp"
+                    app:elevation="0dp"
+                    app:strokeColor="@color/divider"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/setupGuideButton"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="42dp"
+                    android:text="@string/setup_guide_button"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/button_subtle"
+                    app:cornerRadius="10dp"
+                    app:elevation="0dp"
+                    app:strokeColor="@color/divider"
+                    app:strokeWidth="1dp" />
+            </LinearLayout>
         </LinearLayout>
 
     </LinearLayout>

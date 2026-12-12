@@ -9,9 +9,11 @@
     <string name="status_connecting">Connecting…</string>
     <string name="status_connected">Connected</string>
     <string name="status_paused">Paused</string>
+    <string name="tailscale_notice_subtle">Requires Tailscale active on both Mac and Android</string>
     <string name="scan_qr">Scan Mac QR Code</string>
     <string name="manual_pairing_title">Manual Pairing</string>
     <string name="connection_details_title">Connection Details</string>
+    <string name="setup_guide_button">Setup Guide</string>
     <string name="hint_host">Tailscale IP or MagicDNS host</string>
     <string name="hint_port">Port (9913)</string>
     <string name="hint_token">64-character hex token</string>
@@ -39,4 +41,50 @@
     <string name="accessibility_service_description">Detects when you tap Copy on text in other apps so TailClip13 can sync your Android clipboard to your paired Mac without reading screen contents.</string>
     <string name="notif_channel_service">TailClip13 Sync Service</string>
     <string name="notif_channel_transfers">TailClip13 Transfers</string>
+
+    <!-- 3-Step Onboarding -->
+    <string name="onboarding_header_title">Setup TailClip13</string>
+    <string name="onboarding_step_format">Step %1$d of 3</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_finish">Finish Setup</string>
+    <string name="onboarding_skip_optional">Skip optional steps</string>
+
+    <!-- Step 1: Tailscale Required -->
+    <string name="onboarding_step1_title">Tailscale Required</string>
+    <string name="onboarding_step1_body">TailClip13 relies entirely on Tailscale networking. Both your Mac and Android device must be installed and signed into the same Tailscale network (tailnet).</string>
+    <string name="onboarding_vpn_active">Tailscale / VPN Active ✓</string>
+    <string name="onboarding_vpn_not_detected">VPN Not Detected</string>
+    <string name="onboarding_vpn_hint_active">VPN tunnel detected. Make sure Tailscale is signed into the same account as your Mac.</string>
+    <string name="onboarding_vpn_hint_missing">Open the Tailscale app and connect to your tailnet before pairing.</string>
+    <string name="onboarding_open_tailscale">Open Tailscale</string>
+    <string name="onboarding_refresh">Refresh</string>
+
+    <!-- Step 2: Pair with Your Mac -->
+    <string name="onboarding_step2_title">Pair with Your Mac</string>
+    <string name="onboarding_step2_instruction">On your Mac, click the TailClip13 menu bar icon → Show Pairing QR</string>
+    <string name="onboarding_enter_manually">Enter Manually</string>
+    <string name="onboarding_hide_manual">Hide Manual Entry</string>
+    <string name="onboarding_paired_format">Paired with %1$s ✓</string>
+    <string name="onboarding_not_paired_yet">Not paired yet</string>
+
+    <!-- Step 3: Permissions & Auto-Copy -->
+    <string name="onboarding_step3_title">Enable Background &amp; Auto-Copy</string>
+    <string name="onboarding_step3_subtitle">Configure these one-time Android permissions so transfers stay reliable in the background.</string>
+    <string name="onboarding_notif_title">1. Notifications</string>
+    <string name="onboarding_notif_desc">Keeps TailClip13 sync status and transfer progress visible.</string>
+    <string name="onboarding_notif_enable">Enable Notifications</string>
+    <string name="onboarding_notif_enabled">Enabled ✓</string>
+    <string name="onboarding_notif_needed">Not Enabled</string>
+    <string name="onboarding_battery_title">2. Unrestricted Battery</string>
+    <string name="onboarding_battery_desc">Prevents Android from pausing TailClip13 in the background.</string>
+    <string name="onboarding_battery_allow">Allow Unrestricted</string>
+    <string name="onboarding_battery_enabled">Unrestricted ✓</string>
+    <string name="onboarding_battery_needed">Restricted</string>
+    <string name="onboarding_autocopy_title">3. Auto-Copy (Restricted Settings + Accessibility)</string>
+    <string name="onboarding_autocopy_desc">On Android 13–15 sideloaded APKs, Accessibility is locked behind a one-time Restricted Settings toggle:\n\n1. Tap Open App Info → tap ⋮ (top-right) → Allow restricted settings.\n2. Tap Open Accessibility → enable TailClip13 Auto-Copy.</string>
+    <string name="onboarding_open_app_info">Open App Info</string>
+    <string name="onboarding_open_accessibility">Open Accessibility</string>
+    <string name="onboarding_autocopy_enabled">Enabled ✓</string>
+    <string name="onboarding_autocopy_needed">Not Enabled</string>
 </resources>

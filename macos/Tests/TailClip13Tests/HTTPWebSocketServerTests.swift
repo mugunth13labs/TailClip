@@ -313,12 +313,6 @@ struct HTTPWebSocketServerTests {
         } else {
             Issue.record("Expected InboundClip.image")
         }
-
-        // 7. HUD rounded mask image helper produces valid stretchable mask
-        let mask = TransferHUDPanel.roundedMaskImage(cornerRadius: 14)
-        #expect(mask.size.width == 29)
-        #expect(mask.size.height == 29)
-        #expect(mask.resizingMode == .stretch)
     }
 
     // MARK: - Test Socket Helpers
