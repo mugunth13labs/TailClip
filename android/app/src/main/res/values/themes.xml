@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.TailClip13" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">@color/brand_primary</item>
-        <item name="colorPrimaryDark">@color/brand_primary_dark</item>
-        <item name="colorAccent">@color/brand_accent</item>
+    <style name="Theme.TailClip13" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/accent_blue</item>
+        <item name="colorPrimaryDark">@color/accent_blue</item>
+        <item name="colorAccent">@color/accent_blue</item>
         <item name="android:windowBackground">@color/surface_bg</item>
         <item name="android:statusBarColor">@color/surface_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 
-    <style name="Theme.TailClip13.Translucent" parent="Theme.Material3.Dark.NoActionBar">
+    <style name="Theme.TailClip13.Translucent" parent="Theme.Material3.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowContentOverlay">@null</item>

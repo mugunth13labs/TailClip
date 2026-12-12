@@ -82,6 +82,7 @@ class SyncService : Service() {
 
         when (intent?.action) {
             ACTION_STOP -> {
+                DebugEventLog.log("SVC", "Stopping sync service")
                 shutdownService()
                 return START_NOT_STICKY
             }
@@ -89,12 +90,15 @@ class SyncService : Service() {
             ACTION_TOGGLE_PAUSE -> {
                 serviceScope.launch {
                     val current = config.current()
-                    config.setPaused(!current.paused)
+                    val nextPaused = !current.paused
+                    config.setPaused(nextPaused)
+                    DebugEventLog.log("SVC", if (nextPaused) "Sync paused" else "Sync resumed")
                 }
             }
 
             ACTION_CANCEL_TRANSFER -> {
                 val transferId = intent.getStringExtra(EXTRA_TRANSFER_ID)
+                DebugEventLog.log("SVC", "Cancel transfer requested")
                 if (!transferId.isNullOrEmpty()) {
                     TransferTracker.cancelTransfer(transferId)
                 } else {
@@ -102,15 +106,26 @@ class SyncService : Service() {
                 }
             }
 
+            ACTION_SEND_CLIPBOARD_TEXT -> {
+                startSyncIfNeeded()
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                if (!text.isNullOrEmpty()) {
+                    DebugEventLog.log("SVC", "Queued clipboard text (${text.length} chars)")
+                    uploadQueue.trySend(OutboundClip.Text(text))
+                }
+            }
+
             ACTION_SHARE_SEND, ACTION_SHARE_SEND_MULTIPLE -> {
                 startSyncIfNeeded()
                 val clips = extractOutboundClips(intent)
+                DebugEventLog.log("SVC", "Queued ${clips.size} shared item(s)")
                 for (clip in clips) {
                     uploadQueue.trySend(clip)
                 }
             }
 
             ACTION_START, null -> {
+                DebugEventLog.log("SVC", "Sync service started")
                 startSyncIfNeeded()
             }
         }
@@ -300,9 +315,24 @@ class SyncService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            val sendClipIntent = PendingIntent.getActivity(
+                this,
+                13,
+                Intent(this, ClipboardReadActivity::class.java).apply {
+                    putExtra(ClipboardReadActivity.EXTRA_FORCE_SEND, true)
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                            Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                    )
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
             builder.setContentTitle(getString(R.string.app_name))
                 .setContentText(statusLine)
                 .setProgress(0, 0, false)
+                .addAction(0, getString(R.string.send_clip), sendClipIntent)
                 .addAction(0, pauseLabel, pauseIntent)
                 .addAction(0, getString(R.string.stop_service), stopIntent)
         }
@@ -317,6 +347,7 @@ class SyncService : Service() {
         const val ACTION_CANCEL_TRANSFER = "com.mugunth13labs.tailclip13.action.CANCEL_TRANSFER"
         const val ACTION_SHARE_SEND = "com.mugunth13labs.tailclip13.action.SHARE_SEND"
         const val ACTION_SHARE_SEND_MULTIPLE = "com.mugunth13labs.tailclip13.action.SHARE_SEND_MULTIPLE"
+        const val ACTION_SEND_CLIPBOARD_TEXT = "com.mugunth13labs.tailclip13.action.SEND_CLIPBOARD_TEXT"
         const val EXTRA_TRANSFER_ID = "transfer_id"
 
         private const val CHANNEL_SERVICE = "tailclip13_service"

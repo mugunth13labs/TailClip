@@ -32,6 +32,9 @@ private func printStatus(_ response: ControlResponse) {
     } else {
         print("  Listen: Waiting for Tailscale (100.64.0.0/10)")
     }
+    if let memoryBytes = response.memoryBytes {
+        print("  Memory: \(ProcessMetrics.formattedMemory(memoryBytes))")
+    }
     print("  Clients (\(response.clients.count)):")
     if response.clients.isEmpty {
         print("    (none connected)")

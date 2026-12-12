@@ -112,7 +112,14 @@ struct ConfigTests {
 
         #expect(TailClipConfig.sanitizeFilename("../../etc/passwd") == "passwd")
         #expect(TailClipConfig.sanitizeFilename("..") == "clip.bin")
-        #expect(TailClipConfig.sanitizeFilename("hello\r\n\"world\".txt") == "hello_world_.txt")
+        #expect(TailClipConfig.sanitizeFilename("hello\r\n\"world\".txt") == "hello\"world\".txt")
+        #expect(TailClipConfig.sanitizeFilename(".gitignore") == ".gitignore")
+        #expect(TailClipConfig.sanitizeFilename("Théodore_Géricault_-_The_Raft.jpg") == "Théodore_Géricault_-_The_Raft.jpg")
+
+        let defaultConfig = try TailClipConfig.load(environment: [:])
+        let expectedDownloads = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Downloads", isDirectory: true)
+        #expect(defaultConfig.downloadsDirectory.path == expectedDownloads.path)
 
         let firstURL = config.uniqueDownloadURL(for: "report.pdf")
         #expect(firstURL.lastPathComponent == "report.pdf")

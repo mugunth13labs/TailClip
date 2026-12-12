@@ -48,7 +48,7 @@ tailclip13 daemon          # Run foreground LSUIElement agent (used by .app / Ho
 
 ### Menu Bar & Transfer HUD
 
-- **Menu Bar (`doc.on.clipboard`):** Shows Tailscale/connection status, connected Android devices, Pause/Resume toggle, `CoreImage` QR pairing popover, Open `Downloads/TailClip13`, and Quit.
+- **Menu Bar (`doc.on.clipboard`):** Shows Tailscale/connection status, current RAM usage (updated every 13s), connected Android devices, Pause/Resume toggle, `CoreImage` QR pairing popover, Open Downloads, and Quit.
 - **Transfer HUD (`NSPanel`):** Non-activating frosted-glass overlay in the top-right corner with three states:
   1. **Confirm** (~5s auto-dismiss, pauses on hover/device cycling): shows preview/filename/size, `◀ Device ▶` / `All (N)` target chooser with low-space warning and last-target memory, plus global Carbon hotkeys requiring zero Accessibility permissions:
      - `⌃⇧Return` — Send
@@ -57,8 +57,8 @@ tailclip13 daemon          # Run foreground LSUIElement agent (used by .app / Ho
   3. **Done / Error** (~2.5s toast).
 - **Inbound Destinations on Mac:**
   - Plain text (`<= 1 MB`) → macOS pasteboard
-  - Images → macOS pasteboard
-  - Files / large text → `~/Downloads/TailClip13/` (unique sanitized filename) + file URL on pasteboard
+  - Images → macOS pasteboard **and** saved to `~/Downloads/` (preserving original filename)
+  - Files / large text → `~/Downloads/` (preserving original filename) + file URL on pasteboard
 
 ---
 
@@ -110,7 +110,7 @@ All runtime paths and bindings are injectable so tests run with zero side effect
 | Variable | Purpose | Default |
 |---|---|---|
 | `TAILCLIP13_HOME` | Directory for `token`, `config.json`, `control.sock`, `daemon.log` | `~/Library/Application Support/tailclip13` |
-| `TAILCLIP13_DOWNLOADS` | Directory for received files and `.tmp-<uuid>` temps | `~/Downloads/TailClip13` |
+| `TAILCLIP13_DOWNLOADS` | Directory for received files and `.tmp-<uuid>` temps | `~/Downloads` |
 | `TAILCLIP13_BIND` | Explicit IPv4 bind override (e.g. `127.0.0.1` for tests) | Active `100.64.0.0/10` Tailscale IPv4 |
 | `TAILCLIP13_PORT` | TCP listen port (`0` = ephemeral port) | `9913` |
 

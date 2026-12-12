@@ -48,6 +48,7 @@ struct ControlResponse: Codable, Sendable, Equatable {
     let port: UInt16
     let pairingURI: String?
     let clients: [ConnectedClientInfo]
+    let memoryBytes: UInt64?
     let error: String?
 
     enum CodingKeys: String, CodingKey {
@@ -58,6 +59,7 @@ struct ControlResponse: Codable, Sendable, Equatable {
         case port
         case pairingURI = "pairing_uri"
         case clients
+        case memoryBytes = "memory_bytes"
         case error
     }
 
@@ -69,6 +71,7 @@ struct ControlResponse: Codable, Sendable, Equatable {
         port: UInt16 = 9913,
         pairingURI: String? = nil,
         clients: [ConnectedClientInfo] = [],
+        memoryBytes: UInt64? = nil,
         error: String? = nil
     ) {
         self.ok = ok
@@ -78,6 +81,7 @@ struct ControlResponse: Codable, Sendable, Equatable {
         self.port = port
         self.pairingURI = pairingURI
         self.clients = clients
+        self.memoryBytes = memoryBytes
         self.error = error
     }
 }

@@ -99,7 +99,6 @@ struct TailClipConfig: Codable, Sendable, Equatable {
         } else {
             downloadsDirectory = userHome
                 .appendingPathComponent("Downloads", isDirectory: true)
-                .appendingPathComponent("TailClip13", isDirectory: true)
         }
 
         var config = TailClipConfig(
@@ -260,8 +259,10 @@ struct TailClipConfig: Codable, Sendable, Equatable {
         var scalars: [UnicodeScalar] = []
         scalars.reserveCapacity(lastComponent.unicodeScalars.count)
         for scalar in lastComponent.unicodeScalars {
-            if CharacterSet.controlCharacters.contains(scalar) { continue }
-            if scalar == "/" || scalar == "\\" || scalar == "\"" || scalar == ":" {
+            if scalar.value == 0 || CharacterSet.controlCharacters.contains(scalar) {
+                continue
+            }
+            if scalar == "/" || scalar == "\\" {
                 scalars.append("_")
             } else {
                 scalars.append(scalar)
@@ -270,29 +271,40 @@ struct TailClipConfig: Codable, Sendable, Equatable {
         var cleaned = String(String.UnicodeScalarView(scalars))
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Strip leading dots to avoid hidden dotfiles or "." / ".."
-        while cleaned.hasPrefix(".") {
-            cleaned.removeFirst()
-        }
-        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-
         if cleaned.isEmpty || cleaned == "." || cleaned == ".." {
             return fallback
         }
 
-        if cleaned.count > 200 {
+        let maxUtf8Bytes = 255
+        if cleaned.utf8.count > maxUtf8Bytes {
             let ns = cleaned as NSString
             let ext = ns.pathExtension
-            if !ext.isEmpty && ext.count < 20 {
-                let maxBase = 200 - ext.count - 1
-                let base = String(ns.deletingPathExtension.prefix(maxBase))
-                cleaned = base.isEmpty ? fallback : "\(base).\(ext)"
+            let extSuffix = ext.isEmpty ? "" : ".\(ext)"
+            let extBytes = extSuffix.utf8.count
+            if !ext.isEmpty && extBytes < 64 {
+                let baseBudget = maxUtf8Bytes - extBytes
+                let base = utf8Prefix(ns.deletingPathExtension, maxBytes: baseBudget)
+                cleaned = base.isEmpty ? fallback : "\(base)\(extSuffix)"
             } else {
-                cleaned = String(cleaned.prefix(200))
+                let truncated = utf8Prefix(cleaned, maxBytes: maxUtf8Bytes)
+                cleaned = truncated.isEmpty ? fallback : truncated
             }
         }
 
         return cleaned
+    }
+
+    private static func utf8Prefix(_ string: String, maxBytes: Int) -> String {
+        guard maxBytes > 0 else { return "" }
+        var result = ""
+        var used = 0
+        for ch in string {
+            let len = String(ch).utf8.count
+            if used + len > maxBytes { break }
+            result.append(ch)
+            used += len
+        }
+        return result
     }
 
     func availableDownloadBytes() -> UInt64? {

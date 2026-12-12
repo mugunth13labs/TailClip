@@ -24,7 +24,7 @@ All runtime paths and network bindings MUST support injection via environment va
 | Variable | Purpose | Default |
 |---|---|---|
 | `TAILCLIP13_HOME` | Directory for `token` (`0600`), `config.json`, `control.sock` (`0600`), and `daemon.log` | `~/Library/Application Support/tailclip13` |
-| `TAILCLIP13_DOWNLOADS` | Directory for received files and `.tmp-<uuid>` partial staging files | `~/Downloads/TailClip13` |
+| `TAILCLIP13_DOWNLOADS` | Directory for received files and `.tmp-<uuid>` partial staging files | `~/Downloads` |
 | `TAILCLIP13_BIND` | Explicit IPv4 bind address override (e.g. `127.0.0.1` for isolated loopback testing) | Auto-detected `100.64.0.0/10` Tailscale IPv4 |
 | `TAILCLIP13_PORT` | TCP listen port (`0` = OS-assigned ephemeral port) | `9913` |
 
@@ -229,7 +229,7 @@ If `StatFs.availableBytes < required_bytes`:
   HTTP/1.1 200 OK
   Content-Type: <mime>
   Content-Length: <exact-byte-size>
-  Content-Disposition: attachment; filename="<sanitized-filename>"
+  Content-Disposition: attachment; filename="<sanitized-filename>"; filename*=UTF-8''<percent-encoded-utf8>
   Connection: close
 
   <raw binary bytes streamed in 64 KB chunks>

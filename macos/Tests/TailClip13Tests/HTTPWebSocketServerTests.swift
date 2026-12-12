@@ -1,5 +1,6 @@
 import CryptoKit
 import Darwin
+import AppKit
 import Foundation
 import Testing
 @testable import TailClip13
@@ -183,7 +184,7 @@ struct HTTPWebSocketServerTests {
         let httpResp1 = try #require(dlResp1 as? HTTPURLResponse)
         #expect(httpResp1.statusCode == 200)
         #expect(httpResp1.value(forHTTPHeaderField: "Content-Length") == "\(payloadBytes.count)")
-        #expect(httpResp1.value(forHTTPHeaderField: "Content-Disposition") == #"attachment; filename="payload.bin""#)
+        #expect(httpResp1.value(forHTTPHeaderField: "Content-Disposition") == #"attachment; filename="payload.bin"; filename*=UTF-8''payload.bin"#)
         #expect(dlData1 == payloadBytes)
         #expect(FileManager.default.fileExists(atPath: stagedFile.path))
 
@@ -285,6 +286,39 @@ struct HTTPWebSocketServerTests {
         try await waitUntil(timeout: 2.0) { env.collector.outcomes.contains { !$0.success } }
         let items = try FileManager.default.contentsOfDirectory(atPath: env.config.downloadsDirectory.path)
         #expect(!items.contains { $0.hasPrefix(".tmp-") || $0 == "broken.bin" })
+
+        // 6. Image upload saves to downloadsDirectory with exact original filename AND emits .image
+        let imgBytes = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46])
+        let originalImageName = "Théodore_Géricault_-_The_Raft.jpg"
+        let encodedImageName = originalImageName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)!
+        var imgReq = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/clip")!)
+        imgReq.httpMethod = "POST"
+        imgReq.setValue("Bearer \(env.token)", forHTTPHeaderField: "Authorization")
+        imgReq.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        imgReq.setValue(encodedImageName, forHTTPHeaderField: "X-Filename")
+        imgReq.setValue("samsung%20SM-G998B", forHTTPHeaderField: "X-Device-Name")
+        imgReq.httpBody = imgBytes
+        let (_, imgResp) = try await URLSession.shared.data(for: imgReq)
+        #expect((imgResp as? HTTPURLResponse)?.statusCode == 200)
+
+        try await waitUntil(timeout: 2.0) { env.collector.clips.count == 3 }
+        if case .image(let savedURL, let data, let mime, let filename, let device) = env.collector.clips[2] {
+            #expect(filename == originalImageName)
+            #expect(savedURL.lastPathComponent == originalImageName)
+            #expect(savedURL.deletingLastPathComponent().path == env.config.downloadsDirectory.path)
+            #expect(mime == "image/jpeg")
+            #expect(device == "samsung SM-G998B")
+            #expect(data == imgBytes)
+            #expect(try Data(contentsOf: savedURL) == imgBytes)
+        } else {
+            Issue.record("Expected InboundClip.image")
+        }
+
+        // 7. HUD rounded mask image helper produces valid stretchable mask
+        let mask = TransferHUDPanel.roundedMaskImage(cornerRadius: 14)
+        #expect(mask.size.width == 29)
+        #expect(mask.size.height == 29)
+        #expect(mask.resizingMode == .stretch)
     }
 
     // MARK: - Test Socket Helpers

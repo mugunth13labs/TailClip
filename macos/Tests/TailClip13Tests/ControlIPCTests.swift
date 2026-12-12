@@ -31,6 +31,7 @@ struct ControlIPCTests {
                     port: 9913,
                     pairingURI: "tailclip13://pair?host=127.0.0.1&port=9913&token=rotated&name=TestMac",
                     clients: [ConnectedClientInfo(id: clientID, name: "Pixel 9", freeBytes: 42_000_000, connectedAt: fixedDate)],
+                    memoryBytes: 14_889_779,
                     error: nil
                 )
             }
@@ -53,6 +54,9 @@ struct ControlIPCTests {
         #expect(pairResp.clients.count == 1)
         #expect(pairResp.clients.first?.name == "Pixel 9")
         #expect(pairResp.clients.first?.freeBytes == 42_000_000)
+        #expect(pairResp.memoryBytes == 14_889_779)
+        #expect(ProcessMetrics.memoryFootprintBytes() > 0)
+        #expect(ProcessMetrics.formattedMemory(14_889_779) == "14.2 MB")
 
         let statusResp = try ControlIPCClient.send(ControlRequest(command: "status"), to: sockURL)
         #expect(statusResp.ok)

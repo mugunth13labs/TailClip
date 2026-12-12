@@ -66,6 +66,7 @@ class ShareActivity : AppCompatActivity() {
                 }
             }
 
+            DebugEventLog.log("SHARE", "Dispatching ${uris.size} URI(s) / text=${!sharedText.isNullOrEmpty()} to SyncService")
             ContextCompat.startForegroundService(this@ShareActivity, serviceIntent)
             finish()
         }

@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 enum class ConnectionState {
@@ -62,6 +63,57 @@ object TransferTracker {
 
     private val cancellables = ConcurrentHashMap<String, () -> Unit>()
     private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
+    private val clipEchoLock = Any()
+
+    @Volatile
+    private var lastInboundTextHash: String? = null
+
+    @Volatile
+    private var lastInboundTextAtMs: Long = 0L
+
+    @Volatile
+    private var lastSentTextHash: String? = null
+
+    fun sha256Hex(text: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun recordInboundText(text: String) {
+        val hash = sha256Hex(text)
+        val now = System.currentTimeMillis()
+        synchronized(clipEchoLock) {
+            lastInboundTextHash = hash
+            lastInboundTextAtMs = now
+        }
+    }
+
+    fun recordSentText(text: String) {
+        val hash = sha256Hex(text)
+        synchronized(clipEchoLock) {
+            lastSentTextHash = hash
+        }
+    }
+
+    fun shouldSuppressOutboundText(text: String): Boolean {
+        val hash = sha256Hex(text)
+        synchronized(clipEchoLock) {
+            if (hash == lastInboundTextHash) {
+                lastInboundTextHash = null
+                return true
+            }
+            if (hash == lastSentTextHash) {
+                return true
+            }
+            return false
+        }
+    }
+
+    fun isWithinInboundEchoWindow(windowMs: Long = 1200L): Boolean {
+        val ts = lastInboundTextAtMs
+        if (ts == 0L) return false
+        return (System.currentTimeMillis() - ts) <= windowMs
+    }
 
     fun updateFromConfig(snapshot: ConfigSnapshot) {
         _state.update { current ->

@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -39,10 +40,12 @@ class MediaSaver(private val context: Context) {
     private val appContext = context.applicationContext
 
     suspend fun saveTextToClipboard(text: String) {
+        TransferTracker.recordInboundText(text)
         withContext(Dispatchers.Main.immediate) {
             val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("TailClip13", text))
         }
+        DebugEventLog.log("CLIP", "Applied text from Mac (${text.length} chars)")
     }
 
     suspend fun saveImage(
@@ -123,9 +126,12 @@ class MediaSaver(private val context: Context) {
         isCancelled: () -> Boolean
     ): SavedMediaResult {
         val resolver = appContext.contentResolver
+        val mediaStoreMime = resolveMediaStoreMime(cleanName, fallbackMime = mime)
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, cleanName)
-            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            if (mediaStoreMime != null) {
+                put(MediaStore.Images.Media.MIME_TYPE, mediaStoreMime)
+            }
             put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/TailClip13")
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
@@ -216,9 +222,12 @@ class MediaSaver(private val context: Context) {
         isCancelled: () -> Boolean
     ): SavedMediaResult {
         val resolver = appContext.contentResolver
+        val mediaStoreMime = resolveMediaStoreMime(cleanName, fallbackMime = null)
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
-            put(MediaStore.Downloads.MIME_TYPE, mime)
+            if (mediaStoreMime != null) {
+                put(MediaStore.Downloads.MIME_TYPE, mediaStoreMime)
+            }
             put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TailClip13")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
@@ -286,6 +295,17 @@ class MediaSaver(private val context: Context) {
             runCatching { destFile.delete() }
             throw t
         }
+    }
+
+    private fun resolveMediaStoreMime(filename: String, fallbackMime: String?): String? {
+        val ext = filename.substringAfterLast('.', "").lowercase()
+        if (ext.isNotEmpty()) {
+            val mapped = runCatching { MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) }.getOrNull()
+            if (!mapped.isNullOrBlank()) {
+                return mapped
+            }
+        }
+        return fallbackMime
     }
 
     private fun legacyDir(environmentDir: String): File {
@@ -402,9 +422,9 @@ class MediaSaver(private val context: Context) {
             val trimmed = raw.trim()
                 .replace('/', '_')
                 .replace('\\', '_')
-                .replace('\u0000', '_')
+                .replace("\u0000", "_")
             if (trimmed.isEmpty() || trimmed == "." || trimmed == "..") return fallback
-            return trimmed.take(200)
+            return trimmed.take(255)
         }
     }
 }

@@ -23,6 +23,12 @@ echo "==> Staging TailClip13.app and /Applications symlink in temporary folder..
 mkdir -p "${BUILD_DIR}"
 ditto "${APP_BUNDLE}" "${STAGING_DIR}/TailClip13.app"
 ln -s /Applications "${STAGING_DIR}/Applications"
+if [[ -f "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" ]]; then
+  cp "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" "${STAGING_DIR}/.VolumeIcon.icns"
+  if command -v SetFile >/dev/null 2>&1; then
+    SetFile -a C "${STAGING_DIR}" || true
+  fi
+fi
 
 echo "==> Creating compressed disk image ${DMG_PATH}..."
 hdiutil create \

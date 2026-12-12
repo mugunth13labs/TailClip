@@ -16,6 +16,8 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
 
     private var sigIntSource: DispatchSourceSignal?
     private var sigTermSource: DispatchSourceSignal?
+    private var memoryTimer: DispatchSourceTimer?
+    private var currentMemoryBytes: UInt64 = ProcessMetrics.memoryFootprintBytes()
     private var isShuttingDown = false
 
     static func run() {
@@ -57,11 +59,13 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         }
         self.hudPanel = hud
 
+        currentMemoryBytes = ProcessMetrics.memoryFootprintBytes()
         let menuBar = MenuBarController(
             bindAddress: nil,
             port: config.port,
             isPaused: config.paused,
             clients: [],
+            memoryBytes: currentMemoryBytes,
             downloadsURL: config.downloadsDirectory,
             pairingURIProvider: { [weak self] in
                 self?.currentPairingURI() ?? ""
@@ -83,7 +87,9 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         }
         self.menuBarController = menuBar
 
-        let monitor = ClipboardMonitor(pasteboard: SystemPasteboardProvider(), pollInterval: 0.25) { [weak self] payload in
+        let useMockPasteboard = ProcessInfo.processInfo.environment["TAILCLIP13_MOCK_PASTEBOARD"] == "1"
+        let pasteboard: PasteboardProvider = useMockPasteboard ? MockPasteboardProvider() : SystemPasteboardProvider()
+        let monitor = ClipboardMonitor(pasteboard: pasteboard, pollInterval: 0.25) { [weak self] payload in
             DispatchQueue.main.async {
                 self?.handleLocalClipboardPayload(payload)
             }
@@ -92,6 +98,7 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         monitor.start()
         self.clipboardMonitor = monitor
 
+        startMemorySampler()
         startControlIPC()
         startNetworking()
     }
@@ -339,19 +346,11 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
             case .text(let text, let sha256, _):
                 monitor.applyIncomingText(text, sha256: sha256)
 
-            case .image(let data, let mime, let filename, _):
+            case .image(let savedURL, let data, let mime, _, _):
                 if NSImage(data: data) != nil {
                     monitor.applyIncomingImage(data, mime: mime)
                 } else {
-                    let fallbackName = TailClipConfig.sanitizeFilename(filename ?? "image.png", fallback: "image.png")
-                    let destURL = self.config.uniqueDownloadURL(for: fallbackName)
-                    do {
-                        try self.config.ensureDirectories()
-                        try data.write(to: destURL, options: .atomic)
-                        monitor.applyIncomingFileURL(destURL)
-                    } catch {
-                        fputs("Failed to save fallback image file: \(error)\n", stderr)
-                    }
+                    monitor.applyIncomingFileURL(savedURL)
                 }
 
             case .file(let savedURL, _, _, _, _):
@@ -412,7 +411,8 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
     }
 
     private func buildControlResponse(ok: Bool, error: String? = nil) -> ControlResponse {
-        ControlResponse(
+        currentMemoryBytes = ProcessMetrics.memoryFootprintBytes()
+        return ControlResponse(
             ok: ok,
             paused: config.paused,
             host: config.hostName,
@@ -420,8 +420,25 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
             port: effectivePort(),
             pairingURI: currentPairingURI(),
             clients: server?.connectedClients() ?? [],
+            memoryBytes: currentMemoryBytes,
             error: error
         )
+    }
+
+    // MARK: - Memory Sampler (13s)
+
+    private func startMemorySampler() {
+        memoryTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 13.0, repeating: 13.0, leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let footprint = ProcessMetrics.memoryFootprintBytes()
+            self.currentMemoryBytes = footprint
+            self.menuBarController?.updateMemoryUsage(bytes: footprint)
+        }
+        timer.resume()
+        memoryTimer = timer
     }
 
     // MARK: - Signals & Shutdown
@@ -450,6 +467,8 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         isShuttingDown = true
         sigIntSource?.cancel()
         sigTermSource?.cancel()
+        memoryTimer?.cancel()
+        memoryTimer = nil
         clipboardMonitor?.stop()
         networkMonitor?.stop()
         hudPanel?.hide()

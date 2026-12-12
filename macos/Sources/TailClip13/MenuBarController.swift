@@ -12,6 +12,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var port: UInt16
     private var isPaused: Bool
     private var clients: [ConnectedClientInfo]
+    private var memoryBytes: UInt64?
+    private weak var memoryMenuItem: NSMenuItem?
     private var pairingURIProvider: () -> String
     private var downloadsURL: URL
 
@@ -25,6 +27,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         port: UInt16,
         isPaused: Bool,
         clients: [ConnectedClientInfo] = [],
+        memoryBytes: UInt64? = nil,
         downloadsURL: URL,
         pairingURIProvider: @escaping () -> String
     ) {
@@ -33,6 +36,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         self.port = port
         self.isPaused = isPaused
         self.clients = clients
+        self.memoryBytes = memoryBytes
         self.downloadsURL = downloadsURL
         self.pairingURIProvider = pairingURIProvider
         super.init()
@@ -57,17 +61,56 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         rebuildMenu()
     }
 
+    func updateMemoryUsage(bytes: UInt64) {
+        self.memoryBytes = bytes
+        memoryMenuItem?.title = "Memory: \(ProcessMetrics.formattedMemory(bytes))"
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
         rebuildMenu()
     }
 
     private func updateStatusIcon() {
         guard let button = statusItem.button else { return }
-        let symbolName = isPaused ? "pause.circle" : "doc.on.clipboard"
-        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "TailClip13")
-        image?.isTemplate = true
-        button.image = image
-        button.toolTip = isPaused ? "TailClip13 (Paused)" : "TailClip13"
+        let isDisconnected = bindAddress == nil || bindAddress?.isEmpty == true || clients.isEmpty
+        let showPausedIcon = isPaused || isDisconnected
+        let resourceBaseName = showPausedIcon ? "MenuBarIconPaused" : "MenuBarIcon"
+
+        if let customImage = Self.loadBundledMenuBarIcon(named: resourceBaseName) {
+            customImage.size = NSSize(width: 18, height: 18)
+            customImage.isTemplate = true
+            button.image = customImage
+            button.appearsDisabled = false
+        } else {
+            let symbolName = showPausedIcon ? "pause.circle" : "doc.on.clipboard"
+            let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "TailClip13")
+            image?.isTemplate = true
+            button.image = image
+            button.appearsDisabled = false
+        }
+
+        if isPaused {
+            button.toolTip = "TailClip13 (Paused)"
+        } else if isDisconnected {
+            button.toolTip = "TailClip13 (Disconnected)"
+        } else {
+            button.toolTip = "TailClip13 (Connected)"
+        }
+    }
+
+    private static func loadBundledMenuBarIcon(named baseName: String) -> NSImage? {
+        if let named = Bundle.main.image(forResource: NSImage.Name(baseName)) {
+            return (named.copy() as? NSImage) ?? named
+        }
+        if let url2x = Bundle.main.url(forResource: "\(baseName)@2x", withExtension: "png"),
+           let img2x = NSImage(contentsOf: url2x) {
+            return img2x
+        }
+        if let url1x = Bundle.main.url(forResource: baseName, withExtension: "png"),
+           let img1x = NSImage(contentsOf: url1x) {
+            return img1x
+        }
+        return nil
     }
 
     private func rebuildMenu() {
@@ -88,6 +131,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let statusMenuItem = NSMenuItem(title: statusText, action: nil, keyEquivalent: "")
         statusMenuItem.isEnabled = false
         menu.addItem(statusMenuItem)
+
+        let memoryText: String
+        if let memoryBytes {
+            memoryText = "Memory: \(ProcessMetrics.formattedMemory(memoryBytes))"
+        } else {
+            memoryText = "Memory: --"
+        }
+        let memoryItem = NSMenuItem(title: memoryText, action: nil, keyEquivalent: "")
+        memoryItem.isEnabled = false
+        menu.addItem(memoryItem)
+        self.memoryMenuItem = memoryItem
 
         menu.addItem(.separator())
 
@@ -127,7 +181,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         qrItem.target = self
         menu.addItem(qrItem)
 
-        let downloadsItem = NSMenuItem(title: "Open Downloads/TailClip13", action: #selector(openDownloadsClicked), keyEquivalent: "o")
+        let downloadsItem = NSMenuItem(title: "Open Downloads", action: #selector(openDownloadsClicked), keyEquivalent: "o")
         downloadsItem.target = self
         menu.addItem(downloadsItem)
 

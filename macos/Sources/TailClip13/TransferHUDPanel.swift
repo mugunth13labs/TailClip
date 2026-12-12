@@ -279,6 +279,24 @@ final class TransferHUDPanel: NSObject {
 
     // MARK: - Configuration
 
+    static func roundedMaskImage(cornerRadius: CGFloat) -> NSImage {
+        let side = cornerRadius * 2 + 1
+        let size = NSSize(width: side, height: side)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(
+            top: cornerRadius,
+            left: cornerRadius,
+            bottom: cornerRadius,
+            right: cornerRadius
+        )
+        image.resizingMode = .stretch
+        return image
+    }
+
     private func configurePanel() {
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -288,14 +306,17 @@ final class TransferHUDPanel: NSObject {
         panel.isMovableByWindowBackground = true
         panel.hidesOnDeactivate = false
 
+        let cornerRadius: CGFloat = 14
         effectView.material = .hudWindow
         effectView.blendingMode = .behindWindow
         effectView.state = .active
+        effectView.maskImage = Self.roundedMaskImage(cornerRadius: cornerRadius)
         effectView.wantsLayer = true
-        effectView.layer?.cornerRadius = 14
+        effectView.layer?.cornerRadius = cornerRadius
+        effectView.layer?.cornerCurve = .circular
         effectView.layer?.masksToBounds = true
         effectView.layer?.borderWidth = 0.5
-        effectView.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        effectView.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
         effectView.onHoverChanged = { [weak self] hovering in
             self?.handleHoverChanged(hovering)
         }
@@ -599,6 +620,7 @@ final class TransferHUDPanel: NSObject {
             panel.setContentSize(NSSize(width: width, height: height))
         }
 
+        panel.invalidateShadow()
         panel.alphaValue = 1.0
         panel.orderFrontRegardless()
     }

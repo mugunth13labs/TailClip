@@ -8,9 +8,10 @@
     <string name="status_disconnected">Disconnected</string>
     <string name="status_connecting">Connecting…</string>
     <string name="status_connected">Connected</string>
-    <string name="status_paused">Paused (Sync Alive)</string>
+    <string name="status_paused">Paused</string>
     <string name="scan_qr">Scan Mac QR Code</string>
     <string name="manual_pairing_title">Manual Pairing</string>
+    <string name="connection_details_title">Connection Details</string>
     <string name="hint_host">Tailscale IP or MagicDNS host</string>
     <string name="hint_port">Port (9913)</string>
     <string name="hint_token">64-character hex token</string>
@@ -20,8 +21,22 @@
     <string name="stop_service">Stop Sync</string>
     <string name="pause_sync">Pause</string>
     <string name="resume_sync">Resume</string>
+    <string name="send_clip">Send Clip</string>
     <string name="cancel_transfer">Cancel</string>
     <string name="no_active_transfer">No active transfer</string>
+    <string name="auto_copy_active">Auto-Copy: Active</string>
+    <string name="auto_copy_off">Auto-Copy: Off</string>
+    <string name="auto_copy_enable">Enable →</string>
+    <string name="auto_copy_configured">Configured</string>
+    <string name="logs_button">Logs</string>
+    <string name="event_logs_title">Event Logs</string>
+    <string name="copy_logs">Copy</string>
+    <string name="clear_logs">Clear</string>
+    <string name="close_logs">Close</string>
+    <string name="no_logs_yet">No events recorded yet.</string>
+    <string name="logs_copied_toast">Logs copied to clipboard</string>
+    <string name="accessibility_service_label">TailClip13 Auto-Copy</string>
+    <string name="accessibility_service_description">Detects when you tap Copy on text in other apps so TailClip13 can sync your Android clipboard to your paired Mac without reading screen contents.</string>
     <string name="notif_channel_service">TailClip13 Sync Service</string>
     <string name="notif_channel_transfers">TailClip13 Transfers</string>
 </resources>

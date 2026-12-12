@@ -173,6 +173,7 @@ class SyncClient(
                         return
                     }
                     TransferTracker.setConnectionState(ConnectionState.CONNECTED)
+                    DebugEventLog.log("WS", "Connected to ${cfg.macName.ifBlank { cfg.host }}")
                     sendDeviceInfo(webSocket)
                 }
 
@@ -180,6 +181,7 @@ class SyncClient(
                     val msg = parseServerMessage(text) ?: return
                     val cfgNow = currentConfig
                     if (cfgNow.paused) {
+                        DebugEventLog.log("WS", "Ignored message while paused")
                         return
                     }
                     when (msg) {
@@ -189,6 +191,7 @@ class SyncClient(
                                     mediaSaver.saveTextToClipboard(msg.text)
                                     TransferTracker.recordMessage("Clipboard updated from Mac")
                                 }.onFailure { err ->
+                                    DebugEventLog.log("WS", "Clipboard write error: ${err.message}")
                                     TransferTracker.recordMessage(
                                         "Clipboard error: ${err.message ?: "unknown"}",
                                         success = false
@@ -198,6 +201,7 @@ class SyncClient(
                         }
 
                         is ServerMessage.Offer -> {
+                            DebugEventLog.log("WS", "Offer received: ${msg.filename} (${formatMb(msg.size)})")
                             scope.launch {
                                 handleIncomingOffer(webSocket, cfgNow, msg)
                             }
@@ -206,14 +210,17 @@ class SyncClient(
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    DebugEventLog.log("WS", "Closing ($code): ${reason.ifBlank { "no reason" }}")
                     webSocket.close(1000, null)
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    DebugEventLog.log("WS", "Disconnected ($code)")
                     handleDisconnect(webSocket)
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    DebugEventLog.log("WS", "Connection failure: ${t.message ?: response?.code ?: "unknown"}")
                     handleDisconnect(webSocket)
                 }
             })
@@ -471,6 +478,7 @@ class SyncClient(
             response.use { resp ->
                 val rawBody = resp.body?.string().orEmpty()
                 if (resp.isSuccessful) {
+                    DebugEventLog.log("HTTP", "Uploaded $displayName")
                     TransferTracker.finishTransfer(
                         id = transferId,
                         direction = TransferDirection.UPLOAD,
@@ -485,6 +493,7 @@ class SyncClient(
                     } else {
                         "Mac storage full (HTTP 507)"
                     }
+                    DebugEventLog.log("HTTP", "Upload rejected (507): $detail")
                     TransferTracker.finishTransfer(
                         id = transferId,
                         direction = TransferDirection.UPLOAD,
@@ -493,6 +502,7 @@ class SyncClient(
                         message = detail
                     )
                 } else {
+                    DebugEventLog.log("HTTP", "Upload rejected (HTTP ${resp.code}) for $displayName")
                     TransferTracker.finishTransfer(
                         id = transferId,
                         direction = TransferDirection.UPLOAD,
@@ -561,7 +571,12 @@ class SyncClient(
             }
         }
 
-        val fallbackName = uri.lastPathSegment?.substringAfterLast('/') ?: "shared_file"
+        val decodedSegment = uri.lastPathSegment
+            ?.let { Uri.decode(it) }
+            ?.substringAfterLast('/')
+            ?.substringAfterLast(':')
+            ?.takeIf { it.isNotBlank() }
+        val fallbackName = decodedSegment ?: "shared_file"
         val cleanName = MediaSaver.sanitizeFilename(name ?: fallbackName, "shared_file")
         val resolvedMime = resolver.getType(uri)
             ?: mimeHint?.takeIf { it.isNotBlank() && it != "*/*" }

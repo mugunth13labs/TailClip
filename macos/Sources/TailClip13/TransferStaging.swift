@@ -52,7 +52,7 @@ struct TransferOutcome: Sendable, Equatable {
 
 enum InboundClip: Sendable {
     case text(text: String, sha256: String, deviceName: String)
-    case image(data: Data, mime: String, filename: String?, deviceName: String)
+    case image(savedURL: URL, data: Data, mime: String, filename: String, deviceName: String)
     case file(savedURL: URL, filename: String, mime: String, size: UInt64, deviceName: String)
 }
 

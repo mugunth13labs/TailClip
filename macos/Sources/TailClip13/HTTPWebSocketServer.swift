@@ -1013,11 +1013,15 @@ final class HTTPWebSocketServer: @unchecked Sendable {
         lock.unlock()
 
         let sanitizedFilename = TailClipConfig.sanitizeFilename(resolved.payload.filename)
+        let headerSafeFilename = sanitizedFilename
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let encodedFilenameStar = Self.rfc5987Encode(sanitizedFilename)
         let header =
             "HTTP/1.1 200 OK\r\n" +
             "Content-Type: \(resolved.payload.mime)\r\n" +
             "Content-Length: \(resolved.payload.size)\r\n" +
-            "Content-Disposition: attachment; filename=\"\(sanitizedFilename)\"\r\n" +
+            "Content-Disposition: attachment; filename=\"\(headerSafeFilename)\"; filename*=UTF-8''\(encodedFilenameStar)\r\n" +
             "Connection: close\r\n\r\n"
 
         connection.send(content: Data(header.utf8), completion: .contentProcessed { [weak self] error in
@@ -1693,6 +1697,7 @@ final class HTTPWebSocketServer: @unchecked Sendable {
             .first
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } ?? "application/octet-stream"
 
+        var outcomeMessage = "Received"
         do {
             if baseMime == "text/plain", decodedFilename == nil, contentLength <= Self.maxTextClipBytes {
                 let data = try Data(contentsOf: tempURL)
@@ -1702,18 +1707,32 @@ final class HTTPWebSocketServer: @unchecked Sendable {
                 let sha256 = digest.map { String(format: "%02x", $0) }.joined()
                 eventHandler?.serverDidReceiveClip(.text(text: text, sha256: sha256, deviceName: deviceName))
             } else if baseMime.hasPrefix("image/") {
-                let data = try Data(contentsOf: tempURL)
-                try? FileManager.default.removeItem(at: tempURL)
-                let safeName = decodedFilename.map { TailClipConfig.sanitizeFilename($0) }
-                eventHandler?.serverDidReceiveClip(.image(data: data, mime: baseMime, filename: safeName, deviceName: deviceName))
+                let targetName = decodedFilename.map { TailClipConfig.sanitizeFilename($0) }
+                    ?? Self.timestampedImageName(forMime: baseMime)
+                let destinationURL = config.uniqueDownloadURL(for: targetName)
+                try FileManager.default.moveItem(at: tempURL, to: destinationURL)
+                let data = try Data(contentsOf: destinationURL)
+                let savedName = destinationURL.lastPathComponent
+                outcomeMessage = "Saved \(savedName)"
+                eventHandler?.serverDidReceiveClip(
+                    .image(
+                        savedURL: destinationURL,
+                        data: data,
+                        mime: baseMime,
+                        filename: savedName,
+                        deviceName: deviceName
+                    )
+                )
             } else {
                 let targetName = TailClipConfig.sanitizeFilename(decodedFilename ?? "clip.bin")
                 let destinationURL = config.uniqueDownloadURL(for: targetName)
                 try FileManager.default.moveItem(at: tempURL, to: destinationURL)
+                let savedName = destinationURL.lastPathComponent
+                outcomeMessage = "Saved \(savedName)"
                 eventHandler?.serverDidReceiveClip(
                     .file(
                         savedURL: destinationURL,
-                        filename: destinationURL.lastPathComponent,
+                        filename: savedName,
                         mime: baseMime,
                         size: contentLength,
                         deviceName: deviceName
@@ -1753,7 +1772,7 @@ final class HTTPWebSocketServer: @unchecked Sendable {
                 filename: displayFilename,
                 deviceName: deviceName,
                 success: true,
-                message: "Received"
+                message: outcomeMessage
             )
         )
     }
@@ -1798,5 +1817,46 @@ final class HTTPWebSocketServer: @unchecked Sendable {
             return nil
         }
         return String(data: data, encoding: .utf8)
+    }
+
+    private static func timestampedImageName(forMime mime: String) -> String {
+        let lower = mime.lowercased()
+        let ext: String
+        if lower.contains("jpeg") || lower.contains("jpg") {
+            ext = "jpg"
+        } else if lower.contains("webp") {
+            ext = "webp"
+        } else if lower.contains("gif") {
+            ext = "gif"
+        } else if lower.contains("heic") {
+            ext = "heic"
+        } else if lower.contains("tiff") {
+            ext = "tiff"
+        } else {
+            ext = "png"
+        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return "image-\(formatter.string(from: Date())).\(ext)"
+    }
+
+    private static func rfc5987Encode(_ value: String) -> String {
+        let hex = Array("0123456789ABCDEF".utf8)
+        var out = ""
+        for byte in value.utf8 {
+            let isUnreserved =
+                (byte >= 0x41 && byte <= 0x5A) ||
+                (byte >= 0x61 && byte <= 0x7A) ||
+                (byte >= 0x30 && byte <= 0x39) ||
+                byte == 0x2D || byte == 0x2E || byte == 0x5F || byte == 0x7E
+            if isUnreserved {
+                out.append(Character(UnicodeScalar(byte)))
+            } else {
+                out.append("%")
+                out.append(Character(UnicodeScalar(hex[Int(byte >> 4)])))
+                out.append(Character(UnicodeScalar(hex[Int(byte & 0x0F)])))
+            }
+        }
+        return out
     }
 }
