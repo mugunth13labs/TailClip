@@ -26,7 +26,26 @@ jobs:
 
       - name: Run unit tests & build release APKs
         working-directory: android
-        run: gradle testFullDebugUnitTest testStandardDebugUnitTest assembleFullRelease assembleStandardRelease
+        env:
+          TAILCLIP13_KEYSTORE_BASE64: ${{ secrets.TAILCLIP13_KEYSTORE_BASE64 }}
+          TAILCLIP13_KEYSTORE_PASSWORD: ${{ secrets.TAILCLIP13_KEYSTORE_PASSWORD }}
+          TAILCLIP13_KEY_ALIAS: ${{ secrets.TAILCLIP13_KEY_ALIAS }}
+          TAILCLIP13_KEY_PASSWORD: ${{ secrets.TAILCLIP13_KEY_PASSWORD }}
+        run: |
+          if [ -n "${TAILCLIP13_KEYSTORE_BASE64:-}" ]; then
+            if [ -z "${TAILCLIP13_KEYSTORE_PASSWORD:-}" ] || [ -z "${TAILCLIP13_KEY_ALIAS:-}" ]; then
+              echo "::error::TAILCLIP13_KEYSTORE_PASSWORD and TAILCLIP13_KEY_ALIAS must be set when TAILCLIP13_KEYSTORE_BASE64 is provided."
+              exit 1
+            fi
+            export TAILCLIP13_KEY_PASSWORD="${TAILCLIP13_KEY_PASSWORD:-$TAILCLIP13_KEYSTORE_PASSWORD}"
+            trap 'rm -f "$RUNNER_TEMP/tailclip13-release.p12"' EXIT
+            printf '%s' "$TAILCLIP13_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$RUNNER_TEMP/tailclip13-release.p12"
+            export TAILCLIP13_KEYSTORE_PATH="$RUNNER_TEMP/tailclip13-release.p12"
+            echo "Signing release APKs with release keystore secret (alias: $TAILCLIP13_KEY_ALIAS)"
+          else
+            echo "TAILCLIP13_KEYSTORE_BASE64 not set; falling back to debug.keystore"
+          fi
+          gradle testFullDebugUnitTest testStandardDebugUnitTest assembleFullRelease assembleStandardRelease
 
       - name: Upload full release APK
         uses: actions/upload-artifact@v4
