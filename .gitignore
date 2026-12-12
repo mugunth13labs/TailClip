@@ -1,0 +1,27 @@
+# Build outputs & packaging artifacts
+build/
+.build/
+*.app
+*.dmg
+
+# macOS SwiftPM & Xcode
+macos/.build/
+macos/.swiftpm/
+*.xcodeproj
+*.xcworkspace
+
+# Android Gradle & APK/AAB outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+.idea/
+*.iml
+
+# OS & temporary files
+.DS_Store
+*.swp
+*.tmp
+tmp/

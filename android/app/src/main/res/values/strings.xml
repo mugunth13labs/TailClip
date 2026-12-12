@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TailClip13</string>
+    <string name="share_label">Send to Mac (TailClip13)</string>
+    <string name="tile_label">TailClip13</string>
+    <string name="pair_first_toast">Pair TailClip13 with your Mac first</string>
+    <string name="status_not_paired">Not paired</string>
+    <string name="status_disconnected">Disconnected</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_paused">Paused (Sync Alive)</string>
+    <string name="scan_qr">Scan Mac QR Code</string>
+    <string name="manual_pairing_title">Manual Pairing</string>
+    <string name="hint_host">Tailscale IP or MagicDNS host</string>
+    <string name="hint_port">Port (9913)</string>
+    <string name="hint_token">64-character hex token</string>
+    <string name="hint_mac_name">Mac Name (optional)</string>
+    <string name="save_pairing">Save &amp; Connect</string>
+    <string name="start_service">Start Sync</string>
+    <string name="stop_service">Stop Sync</string>
+    <string name="pause_sync">Pause</string>
+    <string name="resume_sync">Resume</string>
+    <string name="cancel_transfer">Cancel</string>
+    <string name="no_active_transfer">No active transfer</string>
+    <string name="notif_channel_service">TailClip13 Sync Service</string>
+    <string name="notif_channel_transfers">TailClip13 Transfers</string>
+</resources>
