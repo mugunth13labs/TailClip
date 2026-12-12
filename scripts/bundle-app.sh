@@ -116,6 +116,8 @@ cp "${MENU_ICON_PAUSED_2X}" "${RESOURCES_DIR}/MenuBarIconPaused@2x.png"
 chmod 0755 "${APP_BUNDLE}" "${CONTENTS_DIR}" "${MACOS_BIN_DIR}" "${RESOURCES_DIR}" "${MACOS_BIN_DIR}/TailClip13"
 chmod 0644 "${CONTENTS_DIR}/Info.plist" "${RESOURCES_DIR}/AppIcon.icns" "${RESOURCES_DIR}/MenuBarIcon.png" "${RESOURCES_DIR}/MenuBarIcon@2x.png" "${RESOURCES_DIR}/MenuBarIconPaused.png" "${RESOURCES_DIR}/MenuBarIconPaused@2x.png"
 
+codesign --force --deep --sign - "${APP_BUNDLE}"
+
 plutil -lint "${CONTENTS_DIR}/Info.plist"
 
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${CONTENTS_DIR}/Info.plist")"
