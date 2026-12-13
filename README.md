@@ -26,6 +26,7 @@ Download the latest release from [GitHub Releases](https://github.com/mugunth13l
 1. Download `TailClip.dmg` from [Releases](https://github.com/mugunth13labs/TailClip/releases/latest).
 2. Open the DMG and drag **TailClip.app** into **Applications**.
 3. Launch **TailClip** — the `C.` icon appears in your Menu Bar (zero Accessibility permissions required).
+   - *First-launch Gatekeeper warning:* Because the DMG is not notarized with a paid Apple Developer ID, run `xattr -cr /Applications/TailClip.app` (or click **Open Anyway** in **System Settings → Privacy & Security**).
 
 **Option 2 — Homebrew**
 ```bash
