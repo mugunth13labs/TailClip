@@ -5,8 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 BUILD_DIR="${REPO_ROOT}/build"
-APP_BUNDLE="${BUILD_DIR}/TailClip13.app"
-DMG_PATH="${BUILD_DIR}/TailClip13.dmg"
+APP_BUNDLE="${BUILD_DIR}/TailClip.app"
+DMG_PATH="${BUILD_DIR}/TailClip.dmg"
 
 if [[ ! -d "${APP_BUNDLE}" ]]; then
   echo "==> ${APP_BUNDLE} missing; running bundle-app.sh..."
@@ -19,9 +19,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "==> Staging TailClip13.app and /Applications symlink in temporary folder..."
+echo "==> Staging TailClip.app and /Applications symlink in temporary folder..."
 mkdir -p "${BUILD_DIR}"
-ditto "${APP_BUNDLE}" "${STAGING_DIR}/TailClip13.app"
+ditto "${APP_BUNDLE}" "${STAGING_DIR}/TailClip.app"
 ln -s /Applications "${STAGING_DIR}/Applications"
 if [[ -f "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" ]]; then
   cp "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" "${STAGING_DIR}/.VolumeIcon.icns"
@@ -32,7 +32,7 @@ fi
 
 echo "==> Creating compressed disk image ${DMG_PATH}..."
 hdiutil create \
-  -volname "TailClip13" \
+  -volname "TailClip" \
   -srcfolder "${STAGING_DIR}" \
   -ov \
   -format UDZO \

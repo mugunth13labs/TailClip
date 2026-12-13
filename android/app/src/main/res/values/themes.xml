@@ -1,20 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.TailClip13" parent="Theme.Material3.Light.NoActionBar">
-        <item name="colorPrimary">@color/accent_blue</item>
-        <item name="colorPrimaryDark">@color/accent_blue</item>
-        <item name="colorAccent">@color/accent_blue</item>
-        <item name="android:windowBackground">@color/surface_bg</item>
-        <item name="android:statusBarColor">@color/surface_bg</item>
-        <item name="android:windowLightStatusBar">true</item>
+    <style name="Theme.TailClip" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/btn_primary_bg</item>
+        <item name="colorOnPrimary">@color/btn_primary_text</item>
+        <item name="colorSecondary">@color/btn_sec_bg</item>
+        <item name="colorOnSecondary">@color/btn_sec_text</item>
+        <item name="colorSurface">@color/bg_card</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorSurfaceVariant">@color/bg_subcard</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+        <item name="colorOutline">@color/divider</item>
+        <item name="android:colorBackground">@color/bg_app</item>
+        <item name="android:windowBackground">@color/bg_app</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="bottomSheetDialogTheme">@style/ThemeOverlay.TailClip.BottomSheet</item>
     </style>
 
-    <style name="Theme.TailClip13.Translucent" parent="Theme.Material3.Light.NoActionBar">
+    <style name="Theme.TailClip.Translucent" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowContentOverlay">@null</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
+    <style name="ThemeOverlay.TailClip.BottomSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.TailClip.BottomSheet</item>
+    </style>
+
+    <style name="Widget.TailClip.BottomSheet" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="android:background">@android:color/transparent</item>
+        <item name="backgroundTint">@android:color/transparent</item>
     </style>
 </resources>

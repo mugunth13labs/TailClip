@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>TailClip13</string>
+	<string>TailClip</string>
 	<key>CFBundleExecutable</key>
-	<string>TailClip13</string>
+	<string>TailClip</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.mugunth13labs.tailclip13</string>
+	<string>com.mugunth13labs.tailclip</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>TailClip13</string>
+	<string>TailClip</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -29,7 +29,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>TailClip13 syncs clipboard items, images, and files directly over your Tailscale network.</string>
+	<string>TailClip syncs clipboard items, images, and files directly over your Tailscale network.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

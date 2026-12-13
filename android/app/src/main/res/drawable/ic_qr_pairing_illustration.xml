@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Subtle rounded QR frame -->
+    <path
+        android:fillAlpha="0.06"
+        android:fillColor="@color/text_primary"
+        android:pathData="M38,24 L82,24 Q96,24 96,38 L96,82 Q96,96 82,96 L38,96 Q24,96 24,82 L24,38 Q24,24 38,24 Z"
+        android:strokeAlpha="0.14"
+        android:strokeColor="@color/text_primary"
+        android:strokeWidth="1.5" />
+
+    <!-- Minimalist corner viewfinder brackets -->
+    <path
+        android:pathData="M14,38 L14,28 Q14,14 28,14 L38,14"
+        android:strokeColor="@color/text_primary"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.5" />
+    <path
+        android:pathData="M82,14 L92,14 Q106,14 106,28 L106,38"
+        android:strokeColor="@color/text_primary"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.5" />
+    <path
+        android:pathData="M106,82 L106,92 Q106,106 92,106 L82,106"
+        android:strokeColor="@color/text_primary"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.5" />
+    <path
+        android:pathData="M38,106 L28,106 Q14,106 14,92 L14,82"
+        android:strokeColor="@color/text_primary"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.5" />
+
+    <!-- Subtle QR corner finder accents -->
+    <path
+        android:fillAlpha="0.22"
+        android:fillColor="@color/text_primary"
+        android:pathData="M34.5,32 L39.5,32 Q42,32 42,34.5 L42,39.5 Q42,42 39.5,42 L34.5,42 Q32,42 32,39.5 L32,34.5 Q32,32 34.5,32 Z" />
+    <path
+        android:fillAlpha="0.22"
+        android:fillColor="@color/text_primary"
+        android:pathData="M80.5,32 L85.5,32 Q88,32 88,34.5 L88,39.5 Q88,42 85.5,42 L80.5,42 Q78,42 78,39.5 L78,34.5 Q78,32 80.5,32 Z" />
+    <path
+        android:fillAlpha="0.22"
+        android:fillColor="@color/text_primary"
+        android:pathData="M34.5,78 L39.5,78 Q42,78 42,80.5 L42,85.5 Q42,88 39.5,88 L34.5,88 Q32,88 32,85.5 L32,80.5 Q32,78 34.5,78 Z" />
+    <path
+        android:fillAlpha="0.22"
+        android:fillColor="@color/text_primary"
+        android:pathData="M80,83 A3,3 0 1,1 86,83 A3,3 0 1,1 80,83 Z" />
+
+    <!-- Centered TailClip C-arc + dot mark -->
+    <group
+        android:scaleX="2.0"
+        android:scaleY="2.0"
+        android:translateX="35.55"
+        android:translateY="36.0">
+        <path
+            android:pathData="M17.2,6.8 A7.5,7.5 0 1,0 17.2,17.2"
+            android:strokeColor="@color/text_primary"
+            android:strokeLineCap="round"
+            android:strokeWidth="3.3" />
+        <path
+            android:fillColor="@color/text_primary"
+            android:pathData="M16.6,12 A2.6,2.6 0 1,1 21.8,12 A2.6,2.6 0 1,1 16.6,12 Z" />
+    </group>
+</vector>

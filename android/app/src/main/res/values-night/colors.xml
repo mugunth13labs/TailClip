@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_app">#000000</color>
+    <color name="bg_card">#171719</color>
+    <color name="bg_subcard">#242427</color>
+
+    <color name="text_primary">#F2F2F7</color>
+    <color name="text_secondary">#98989D</color>
+    <color name="text_tertiary">#6E6E73</color>
+
+    <color name="btn_primary_bg">#F2F2F7</color>
+    <color name="btn_primary_text">#000000</color>
+    <color name="btn_sec_bg">#242427</color>
+    <color name="btn_sec_text">#F2F2F7</color>
+
+    <color name="switch_track_off">#3A3A3C</color>
+    <color name="switch_track_on">#F2F2F7</color>
+    <color name="switch_thumb">#171719</color>
+
+    <color name="divider">#14FFFFFF</color>
+    <color name="red_tint">#29FF3B30</color>
+
+    <color name="ripple_on_surface">#22FFFFFF</color>
+    <color name="ripple_on_primary">#26000000</color>
+    <color name="ripple_on_danger">#33FF3B30</color>
+</resources>

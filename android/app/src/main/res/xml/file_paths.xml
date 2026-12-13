@@ -5,14 +5,14 @@
         path="shared_images/" />
     <external-path
         name="downloads"
-        path="Download/TailClip13/" />
+        path="Download/TailClip/" />
     <external-path
         name="pictures"
-        path="Pictures/TailClip13/" />
+        path="Pictures/TailClip/" />
     <external-files-path
         name="app_downloads"
-        path="Download/TailClip13/" />
+        path="Download/TailClip/" />
     <external-files-path
         name="app_pictures"
-        path="Pictures/TailClip13/" />
+        path="Pictures/TailClip/" />
 </paths>

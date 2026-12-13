@@ -1,14 +1,14 @@
 # General R8 / ProGuard attributes
 -keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,AnnotationDefault
 
-# TailClip13 app entrypoints and manifest-declared components
--keep class com.mugunth13labs.tailclip13.MainActivity { *; }
--keep class com.mugunth13labs.tailclip13.OnboardingActivity { *; }
--keep class com.mugunth13labs.tailclip13.ShareActivity { *; }
--keep class com.mugunth13labs.tailclip13.ClipboardReadActivity { *; }
--keep class com.mugunth13labs.tailclip13.SyncService { *; }
--keep class com.mugunth13labs.tailclip13.ClipboardAccessibilityService { *; }
--keep class com.mugunth13labs.tailclip13.QuickTileService { *; }
+# TailClip app entrypoints and manifest-declared components
+-keep class com.mugunth13labs.tailclip.MainActivity { *; }
+-keep class com.mugunth13labs.tailclip.ProcessTextActivity { *; }
+-keep class com.mugunth13labs.tailclip.ShareActivity { *; }
+-keep class com.mugunth13labs.tailclip.ClipboardReadActivity { *; }
+-keep class com.mugunth13labs.tailclip.SyncService { *; }
+-keep class com.mugunth13labs.tailclip.ClipboardAccessibilityService { *; }
+-keep class com.mugunth13labs.tailclip.QuickTileService { *; }
 
 # OkHttp 4.12.0 & Okio
 -dontwarn okhttp3.**

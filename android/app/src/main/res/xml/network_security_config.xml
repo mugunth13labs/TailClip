@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <!--
-      TailClip13 communicates over HTTP/WS inside the Tailscale WireGuard tunnel
+      TailClip communicates over HTTP/WS inside the Tailscale WireGuard tunnel
       using MagicDNS (*.ts.net) and CGNAT raw IPv4 (100.64.0.0/10, i.e. 100.x.y.z).
       Android's <domain-config> does not support CIDR blocks or IP wildcards, so
       base-config permits cleartext alongside the explicit ts.net domain-config

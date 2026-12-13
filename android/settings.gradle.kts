@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TailClip13"
+rootProject.name = "TailClip"
 include(":app")

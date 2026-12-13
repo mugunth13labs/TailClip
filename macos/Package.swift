@@ -2,22 +2,22 @@
 import PackageDescription
 
 let package = Package(
-    name: "TailClip13",
+    name: "TailClip",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "TailClip13", targets: ["TailClip13"])
+        .executable(name: "TailClip", targets: ["TailClip"])
     ],
     targets: [
         .executableTarget(
-            name: "TailClip13",
-            path: "Sources/TailClip13"
+            name: "TailClip",
+            path: "Sources/TailClip"
         ),
         .testTarget(
-            name: "TailClip13Tests",
-            dependencies: ["TailClip13"],
-            path: "Tests/TailClip13Tests"
+            name: "TailClipTests",
+            dependencies: ["TailClip"],
+            path: "Tests/TailClipTests"
         )
     ]
 )

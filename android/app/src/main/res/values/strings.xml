@@ -1,90 +1,95 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">TailClip13</string>
-    <string name="share_label">Send to Mac (TailClip13)</string>
-    <string name="tile_label">TailClip13</string>
-    <string name="pair_first_toast">Pair TailClip13 with your Mac first</string>
-    <string name="status_not_paired">Not paired</string>
+    <!-- App / System Integration (app_name is injected per flavor via build.gradle.kts resValue) -->
+    <string name="share_label">Send to Mac (TailClip)</string>
+    <string name="process_text_label">SendToMac</string>
+    <string name="tile_label">TailClip</string>
+    <string name="pair_first_toast">Pair TailClip with your Mac first</string>
+    <string name="accessibility_service_label">TailClip+ Auto-Copy</string>
+    <string name="accessibility_service_description">Detects when you tap Copy on text in other apps so TailClip can sync your Android clipboard to your paired Mac without reading screen contents.</string>
+    <string name="notif_channel_service">TailClip Sync Service</string>
+    <string name="notif_channel_transfers">TailClip Transfers</string>
+
+    <!-- Core Status Labels -->
+    <string name="status_not_paired">Ready to pair</string>
     <string name="status_disconnected">Disconnected</string>
     <string name="status_connecting">Connecting…</string>
     <string name="status_connected">Connected</string>
     <string name="status_paused">Paused</string>
-    <string name="tailscale_notice_subtle">Requires Tailscale active on both Mac and Android</string>
-    <string name="scan_qr">Scan Mac QR Code</string>
-    <string name="manual_pairing_title">Manual Pairing</string>
-    <string name="connection_details_title">Connection Details</string>
-    <string name="setup_guide_button">Setup Guide</string>
-    <string name="hint_host">Tailscale IP or MagicDNS host</string>
-    <string name="hint_port">Port (9913)</string>
-    <string name="hint_token">64-character hex token</string>
-    <string name="hint_mac_name">Mac Name (optional)</string>
-    <string name="save_pairing">Save &amp; Connect</string>
-    <string name="start_service">Start Sync</string>
-    <string name="stop_service">Stop Sync</string>
+
+    <!-- Section Headers -->
+    <string name="section_status">STATUS</string>
+    <string name="section_connection">CONNECTION &amp; PAIRING</string>
+    <string name="section_recent_activity">RECENT ACTIVITY</string>
+
+    <!-- Status Card Rows -->
+    <string name="row_tailscale_title">Tailscale VPN</string>
+    <string name="row_tailscale_active">Active</string>
+    <string name="row_tailscale_offline">Offline · Tap to open</string>
+    <string name="row_auto_copy_title">Auto-Copy</string>
+    <string name="row_auto_copy_on">Active · Syncing copied text</string>
+    <string name="row_auto_copy_off">Off · Tap to enable</string>
+    <string name="row_send_to_mac_title">SendToMac</string>
+    <string name="row_send_to_mac_subtitle">Context menu ready · Select text in any app</string>
+
+    <!-- Sync & Pairing Hero Card -->
+    <string name="send_clipboard_now">Send Clipboard Now</string>
+    <string name="send_clip">Send Clip</string>
     <string name="pause_sync">Pause</string>
     <string name="resume_sync">Resume</string>
-    <string name="send_clip">Send Clip</string>
+    <string name="connect_sync">Connect</string>
+    <string name="disconnect_sync">Disconnect</string>
+    <string name="stop_service">Disconnect</string>
     <string name="cancel_transfer">Cancel</string>
-    <string name="no_active_transfer">No active transfer</string>
-    <string name="auto_copy_active">Auto-Copy: Active</string>
-    <string name="auto_copy_off">Auto-Copy: Off</string>
-    <string name="auto_copy_enable">Enable →</string>
-    <string name="auto_copy_configured">Configured</string>
-    <string name="logs_button">Logs</string>
-    <string name="event_logs_title">Event Logs</string>
-    <string name="copy_logs">Copy</string>
-    <string name="clear_logs">Clear</string>
-    <string name="close_logs">Close</string>
-    <string name="no_logs_yet">No events recorded yet.</string>
-    <string name="logs_copied_toast">Logs copied to clipboard</string>
-    <string name="accessibility_service_label">TailClip13 Auto-Copy</string>
-    <string name="accessibility_service_description">Detects when you tap Copy on text in other apps so TailClip13 can sync your Android clipboard to your paired Mac without reading screen contents.</string>
-    <string name="notif_channel_service">TailClip13 Sync Service</string>
-    <string name="notif_channel_transfers">TailClip13 Transfers</string>
+    <string name="qr_pairing_instruction">On your Mac, click the TailClip menu bar icon → Show Pairing QR</string>
+    <string name="scan_pairing_qr">Scan Pairing QR</string>
+    <string name="enter_details_manually">Enter Details Manually</string>
 
-    <!-- 3-Step Onboarding -->
-    <string name="onboarding_header_title">Setup TailClip13</string>
-    <string name="onboarding_step_format">Step %1$d of 3</string>
-    <string name="onboarding_continue">Continue</string>
-    <string name="onboarding_back">Back</string>
-    <string name="onboarding_finish">Finish Setup</string>
-    <string name="onboarding_skip_optional">Skip optional steps</string>
+    <!-- Connection Accordion -->
+    <string name="connection_not_configured">Not configured · Tap to enter manually</string>
+    <string name="label_mac_ip">MAC IP / HOST</string>
+    <string name="label_port">PORT</string>
+    <string name="label_device_name">DEVICE NAME</string>
+    <string name="label_token">PAIRING TOKEN</string>
+    <string name="hint_host">100.x.y.z or MagicDNS</string>
+    <string name="hint_port">9913</string>
+    <string name="hint_mac_name">MacBook Pro</string>
+    <string name="hint_token">64-character hex token</string>
+    <string name="chip_reveal">Reveal</string>
+    <string name="chip_hide">Hide</string>
+    <string name="chip_copy">Copy</string>
+    <string name="save_and_reconnect">Save &amp; Reconnect</string>
+    <string name="token_copied_toast">Token copied to clipboard</string>
 
-    <!-- Step 1: Tailscale Required -->
-    <string name="onboarding_step1_title">Tailscale Required</string>
-    <string name="onboarding_step1_body">TailClip13 relies entirely on Tailscale networking. Both your Mac and Android device must be installed and signed into the same Tailscale network (tailnet).</string>
-    <string name="onboarding_vpn_active">Tailscale / VPN Active ✓</string>
-    <string name="onboarding_vpn_not_detected">VPN Not Detected</string>
-    <string name="onboarding_vpn_hint_active">VPN tunnel detected. Make sure Tailscale is signed into the same account as your Mac.</string>
-    <string name="onboarding_vpn_hint_missing">Open the Tailscale app and connect to your tailnet before pairing.</string>
-    <string name="onboarding_open_tailscale">Open Tailscale</string>
-    <string name="onboarding_refresh">Refresh</string>
+    <!-- Recent Activity -->
+    <string name="chip_more">More</string>
+    <string name="chip_less">Less</string>
+    <string name="chip_clear">Clear</string>
+    <string name="no_activity_yet">No recent activity yet.</string>
 
-    <!-- Step 2: Pair with Your Mac -->
-    <string name="onboarding_step2_title">Pair with Your Mac</string>
-    <string name="onboarding_step2_instruction">On your Mac, click the TailClip13 menu bar icon → Show Pairing QR</string>
-    <string name="onboarding_enter_manually">Enter Manually</string>
-    <string name="onboarding_hide_manual">Hide Manual Entry</string>
-    <string name="onboarding_paired_format">Paired with %1$s ✓</string>
-    <string name="onboarding_not_paired_yet">Not paired yet</string>
+    <!-- Quick Setup Sheet -->
+    <string name="quick_setup_button_desc">Quick Setup</string>
+    <string name="quick_setup_title">Quick Setup</string>
+    <string name="quick_setup_subtitle">Three quick steps for instant clipboard and file sync over Tailscale.</string>
+    <string name="quick_setup_step1_title">Connect Tailscale</string>
+    <string name="quick_setup_step1_body">Sign into the same Tailscale tailnet on both your Mac and Android device.</string>
+    <string name="quick_setup_step2_title">Pair with Your Mac</string>
+    <string name="quick_setup_step2_body">Click the TailClip menu bar icon on your Mac, choose Show Pairing QR, and scan it here.</string>
+    <string name="quick_setup_step3_title">Enable Background Permissions</string>
+    <string name="quick_setup_step3_body">Allow notifications and unrestricted battery so sync stays connected in the background.</string>
+    <string name="quick_setup_perm_notifications">Notifications</string>
+    <string name="quick_setup_perm_notifications_done">Notifications ✓</string>
+    <string name="quick_setup_perm_battery">Unrestricted Battery</string>
+    <string name="quick_setup_perm_battery_done">Battery Unrestricted ✓</string>
+    <string name="quick_setup_perm_app_info">Allow Restricted Settings</string>
+    <string name="quick_setup_perm_accessibility">Enable Auto-Copy</string>
+    <string name="quick_setup_perm_accessibility_done">Auto-Copy Active ✓</string>
+    <string name="quick_setup_got_it">Got It</string>
 
-    <!-- Step 3: Permissions & Auto-Copy -->
-    <string name="onboarding_step3_title">Enable Background &amp; Auto-Copy</string>
-    <string name="onboarding_step3_subtitle">Configure these one-time Android permissions so transfers stay reliable in the background.</string>
-    <string name="onboarding_notif_title">1. Notifications</string>
-    <string name="onboarding_notif_desc">Keeps TailClip13 sync status and transfer progress visible.</string>
-    <string name="onboarding_notif_enable">Enable Notifications</string>
-    <string name="onboarding_notif_enabled">Enabled ✓</string>
-    <string name="onboarding_notif_needed">Not Enabled</string>
-    <string name="onboarding_battery_title">2. Unrestricted Battery</string>
-    <string name="onboarding_battery_desc">Prevents Android from pausing TailClip13 in the background.</string>
-    <string name="onboarding_battery_allow">Allow Unrestricted</string>
-    <string name="onboarding_battery_enabled">Unrestricted ✓</string>
-    <string name="onboarding_battery_needed">Restricted</string>
-    <string name="onboarding_autocopy_title">3. Auto-Copy (Restricted Settings + Accessibility)</string>
-    <string name="onboarding_autocopy_desc">On Android 13–15 sideloaded APKs, Accessibility is locked behind a one-time Restricted Settings toggle:\n\n1. Tap Open App Info → tap ⋮ (top-right) → Allow restricted settings.\n2. Tap Open Accessibility → enable TailClip13 Auto-Copy.</string>
-    <string name="onboarding_open_app_info">Open App Info</string>
-    <string name="onboarding_open_accessibility">Open Accessibility</string>
-    <string name="onboarding_autocopy_enabled">Enabled ✓</string>
-    <string name="onboarding_autocopy_needed">Not Enabled</string>
+    <!-- Auto-Copy Guidance Dialog -->
+    <string name="autocopy_guide_title">Enable Auto-Copy</string>
+    <string name="autocopy_guide_body">On Android 13–15 sideloaded APKs, Accessibility is protected behind a one-time Restricted Settings toggle:\n\n1. Tap Open App Info → tap ⋮ (top-right) → Allow restricted settings.\n2. Return and tap Open Accessibility → enable TailClip+ Auto-Copy.</string>
+    <string name="autocopy_open_app_info">Open App Info</string>
+    <string name="autocopy_open_accessibility">Open Accessibility</string>
+    <string name="autocopy_close">Close</string>
 </resources>

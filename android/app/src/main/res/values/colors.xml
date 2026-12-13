@@ -1,14 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="surface_bg">#FFFFFF</color>
-    <color name="surface_subtle">#F5F5F7</color>
-    <color name="button_subtle">#F2F2F7</color>
-    <color name="divider">#E5E5EA</color>
-    <color name="text_primary">#1D1D1F</color>
-    <color name="text_secondary">#6E6E73</color>
-    <color name="accent_blue">#007AFF</color>
-    <color name="status_connected">#34C759</color>
-    <color name="status_paused">#FF9500</color>
-    <color name="status_disconnected">#FF3B30</color>
-    <color name="white">#FFFFFF</color>
+    <color name="bg_app">#F2F2F5</color>
+    <color name="bg_card">#FFFFFF</color>
+    <color name="bg_subcard">#ECECEF</color>
+
+    <color name="text_primary">#1C1C1E</color>
+    <color name="text_secondary">#636366</color>
+    <color name="text_tertiary">#8E8E93</color>
+
+    <color name="btn_primary_bg">#1C1C1E</color>
+    <color name="btn_primary_text">#FFFFFF</color>
+    <color name="btn_sec_bg">#ECECEF</color>
+    <color name="btn_sec_text">#1C1C1E</color>
+
+    <color name="switch_track_off">#D1D1D6</color>
+    <color name="switch_track_on">#1C1C1E</color>
+    <color name="switch_thumb">#FFFFFF</color>
+
+    <color name="divider">#141C1C1E</color>
+
+    <color name="dot_green">#34C759</color>
+    <color name="dot_amber">#FF9F0A</color>
+    <color name="dot_red">#FF3B30</color>
+    <color name="red_tint">#1AFF3B30</color>
+
+    <color name="ripple_on_surface">#1A1C1C1E</color>
+    <color name="ripple_on_primary">#2EFFFFFF</color>
+    <color name="ripple_on_danger">#26FF3B30</color>
 </resources>

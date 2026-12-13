@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- TailClip C-arc + dot centered in the 66dp adaptive icon safe zone -->
+    <group
+        android:scaleX="2.2"
+        android:scaleY="2.2"
+        android:translateX="27.11"
+        android:translateY="27.6">
+        <path
+            android:pathData="M17.2,6.8 A7.5,7.5 0 1,0 17.2,17.2"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="3.3" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M16.6,12 A2.6,2.6 0 1,1 21.8,12 A2.6,2.6 0 1,1 16.6,12 Z" />
+    </group>
+</vector>

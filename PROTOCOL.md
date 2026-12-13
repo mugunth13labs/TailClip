@@ -1,7 +1,8 @@
-# TailClip13 Wire Protocol Specification (`PROTOCOL.md`)
+# TailClip Wire Protocol Specification (`PROTOCOL.md`)
 
-**Status:** Frozen (Wave 1 Authoritative Contract)  
-**Identity:** `TailClip13` (`com.mugunth13labs.tailclip13`)  
+**Status:** Frozen (Authoritative Contract)  
+**Identity:** `TailClip` (`com.mugunth13labs.tailclip` / `com.mugunth13labs.tailclip.full`)  
+**Repository:** [`https://github.com/mugunth13labs/TailClip`](https://github.com/mugunth13labs/TailClip)  
 **Transport:** Single-port HTTP/1.1 + RFC 6455 WebSocket over Tailscale (WireGuard / MagicDNS)
 
 ---
@@ -15,7 +16,7 @@
   (ipv4HostOrder & 0xFFC00000) == 0x64400000
   ```
   - Detected via `getifaddrs` (`AF_INET` interface enumeration) and monitored dynamically via `NWPathMonitor`.
-  - If no `100.64.0.0/10` interface is active at startup (and `TAILCLIP13_BIND` is unset), the daemon remains alive (serving local `control.sock` and menu bar `"Waiting for Tailscale"`) and automatically binds the TCP listener once a `100.64.0.0/10` interface appears.
+  - If no `100.64.0.0/10` interface is active at startup (and `TAILCLIP_BIND` is unset), the daemon remains alive (serving local `control.sock` and menu bar `"Waiting for Tailscale"`) and automatically binds the TCP listener once a `100.64.0.0/10` interface appears.
   - Reuses the host's existing Tailscale connection directly (no duplicate `tsnet` node, no external device registry file).
 
 ### 1.2 Environment Variable Overrides
@@ -23,10 +24,10 @@ All runtime paths and network bindings MUST support injection via environment va
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `TAILCLIP13_HOME` | Directory for `token` (`0600`), `config.json`, `control.sock` (`0600`), and `daemon.log` | `~/Library/Application Support/tailclip13` |
-| `TAILCLIP13_DOWNLOADS` | Directory for received files and `.tmp-<uuid>` partial staging files | `~/Downloads` |
-| `TAILCLIP13_BIND` | Explicit IPv4 bind address override (e.g. `127.0.0.1` for isolated loopback testing) | Auto-detected `100.64.0.0/10` Tailscale IPv4 |
-| `TAILCLIP13_PORT` | TCP listen port (`0` = OS-assigned ephemeral port) | `9913` |
+| `TAILCLIP_HOME` | Directory for `token` (`0600`), `config.json`, `control.sock` (`0600`), and `daemon.log` | `~/Library/Application Support/tailclip` |
+| `TAILCLIP_DOWNLOADS` | Directory for received files and `.tmp-<uuid>` partial staging files | `~/Downloads` |
+| `TAILCLIP_BIND` | Explicit IPv4 bind address override (e.g. `127.0.0.1` for isolated loopback testing) | Auto-detected `100.64.0.0/10` Tailscale IPv4 |
+| `TAILCLIP_PORT` | TCP listen port (`0` = OS-assigned ephemeral port) | `9913` |
 
 ---
 
@@ -53,8 +54,8 @@ A single TCP listener (`NWListener`) accepts all client connections on `<bind>:<
 
 ### 3.1 Token Format & Storage
 - **Token Entropy:** 256-bit cryptographically random secret encoded as **64 lowercase hexadecimal characters** (`^[0-9a-f]{64}$`).
-- **macOS Storage:** `<TAILCLIP13_HOME>/token` with POSIX file permissions `0600` (inside `TAILCLIP13_HOME` created with `0700`).
-- **Android Storage:** Encrypted via Android Keystore `Cipher` (`AES/GCM/NoPadding`) and persisted in Jetpack `DataStore<Preferences>`.
+- **macOS Storage:** `<TAILCLIP_HOME>/token` with POSIX file permissions `0600` (inside `TAILCLIP_HOME` created with `0700`).
+- **Android Storage:** Encrypted via Android Keystore `Cipher` (`AES/GCM/NoPadding`, alias `tailclip_token_key`) and persisted in Jetpack `DataStore<Preferences>` (`tailclip_config`).
 
 ### 3.2 Request Authentication
 Every HTTP and WebSocket endpoint (`GET /health`, `GET /ws`, `GET /transfer/<id>`, `POST /clip`) requires authentication via either:
@@ -76,12 +77,12 @@ Every HTTP and WebSocket endpoint (`GET /health`, `GET /ws`, `GET /transfer/<id>
 
 ---
 
-## 4. Pairing URI (`tailclip13://pair`)
+## 4. Pairing URI (`tailclip://pair`)
 
 QR codes and manual pairing links use the custom URI scheme:
 
 ```text
-tailclip13://pair?host=<magicdns-or-ip>&port=9913&token=<64-hex>&name=<url-encoded-mac-name>
+tailclip://pair?host=<magicdns-or-ip>&port=9913&token=<64-hex>&name=<url-encoded-mac-name>
 ```
 
 ### 4.1 Parameters & Encoding Rules
@@ -94,7 +95,7 @@ tailclip13://pair?host=<magicdns-or-ip>&port=9913&token=<64-hex>&name=<url-encod
 
 ### 4.2 Client Validation Rules
 Before accepting a pairing URI, the Android client MUST verify:
-1. `scheme == "tailclip13"`
+1. `scheme == "tailclip"`
 2. `host == "pair"` (URI authority)
 3. Query parameter `host` is non-empty after decoding
 4. Query parameter `port` (if present) parses as integer in `1..65535` (defaults to `9913` if omitted)
@@ -114,10 +115,10 @@ Authenticated health probe.
   Content-Length: <bytes>
   Connection: close
 
-  {"app":"tailclip13","host":"MacBook-Pro","paused":false,"clients":1}
+  {"app":"tailclip","host":"MacBook-Pro","paused":false,"clients":1}
   ```
 - **JSON Schema:**
-  - `app` (`string`): Always `"tailclip13"`
+  - `app` (`string`): Always `"tailclip"`
   - `host` (`string`): Configured Mac hostname
   - `paused` (`boolean`): Current Mac clipboard-sync pause state
   - `clients` (`integer`): Count of currently connected WebSocket sessions
@@ -151,7 +152,7 @@ Authenticated health probe.
   - Server → Client frames MUST be unmasked per RFC 6455.
   - Both sides MUST support 7-bit (`<= 125`), 16-bit (`126`), and 64-bit (`127`) extended payload length encodings.
 - **Binary Frames (`OPCODE 0x2`):**
-  - Binary WebSocket frames are **not used** by TailClip13 (all binary payloads transfer over HTTP via `GET /transfer/<id>` and `POST /clip`).
+  - Binary WebSocket frames are **not used** by TailClip (all binary payloads transfer over HTTP via `GET /transfer/<id>` and `POST /clip`).
   - If the server receives a binary frame (`OPCODE 0x2`), it MUST reject it by sending a Close frame (`OPCODE 0x8`) with status code **`1003` (Unsupported Data)** and closing the session.
 - **Keepalive (`OPCODE 0x9` Ping / `OPCODE 0xA` Pong):**
   - Server sends WebSocket Ping (`OPCODE 0x9`) every **30 seconds** per active session.
@@ -282,7 +283,7 @@ When the Mac sends an `image` or `file` to `N >= 1` target sessions (`pendingSes
 
 ### 8.2 Storage Preflight & `100 Continue` Handshake
 Before sending `100 Continue` or buffering/writing body bytes:
-1. Mac checks `TAILCLIP13_DOWNLOADS` available capacity via `volumeAvailableCapacityForImportantUsageKey` (fallback `volumeAvailableCapacityKey`).
+1. Mac checks `TAILCLIP_DOWNLOADS` available capacity via `volumeAvailableCapacityForImportantUsageKey` (fallback `volumeAvailableCapacityKey`).
 2. Required space:
    ```text
    required_bytes = content_length + 52_428_800   (Content-Length + 50 MB headroom)
@@ -302,16 +303,16 @@ Before sending `100 Continue` or buffering/writing body bytes:
    - Mac writes `HTTP/1.1 100 Continue\r\n\r\n` before reading the request body.
 
 ### 8.3 Streaming, Partial Cleanup & Destination Routing
-- Body is streamed in **64 KB (`65_536` bytes)** chunks directly to `<TAILCLIP13_DOWNLOADS>/.tmp-<uuid>` (never buffered unboundedly in RAM for arbitrary files).
+- Body is streamed in **64 KB (`65_536` bytes)** chunks directly to `<TAILCLIP_DOWNLOADS>/.tmp-<uuid>` (never buffered unboundedly in RAM for arbitrary files).
 - **Incomplete / Cancelled Upload:** If the client disconnects before `Content-Length` bytes are received or the transfer is cancelled by the user:
-  - Delete `<TAILCLIP13_DOWNLOADS>/.tmp-<uuid>` immediately.
+  - Delete `<TAILCLIP_DOWNLOADS>/.tmp-<uuid>` immediately.
   - Close the socket.
-  - Do NOT modify the macOS clipboard or place any partial file in `<TAILCLIP13_DOWNLOADS>`.
+  - Do NOT modify the macOS clipboard or place any partial file in `<TAILCLIP_DOWNLOADS>`.
 - **Completed Upload (`200 OK`):**
   - Destination handling:
     - `text/plain` (without `X-Filename` and `size <= 1_048_576` bytes): read UTF-8 text, delete `.tmp-<uuid>`, set Mac clipboard text (`InboundClip.text`).
     - `image/*`: read image bytes, delete `.tmp-<uuid>`, set Mac clipboard image (`InboundClip.image`; UI may fall back to saving a file if clipboard image construction fails).
-    - All other MIME types / `text/plain` with `X-Filename` / `text/plain > 1_048_576` bytes: atomically move `.tmp-<uuid>` to `<TAILCLIP13_DOWNLOADS>/<sanitized-unique-name>` and place its file URL on the Mac clipboard (`InboundClip.file`).
+    - All other MIME types / `text/plain` with `X-Filename` / `text/plain > 1_048_576` bytes: atomically move `.tmp-<uuid>` to `<TAILCLIP_DOWNLOADS>/<sanitized-unique-name>` and place its file URL on the Mac clipboard (`InboundClip.file`).
   - Response:
     ```http
     HTTP/1.1 200 OK
@@ -339,7 +340,7 @@ All error responses include `Content-Type: application/json; charset=utf-8`, exa
 
 ## 10. Local CLI IPC (`control.sock`)
 
-Local CLI (`tailclip13`) communicates with the running daemon over a Unix domain stream socket at `<TAILCLIP13_HOME>/control.sock` (POSIX mode `0600`).
+Local CLI (`tailclip`) communicates with the running daemon over a Unix domain stream socket at `<TAILCLIP_HOME>/control.sock` (POSIX mode `0600`).
 
 - **Framing:** Single newline-delimited (`\n`) UTF-8 JSON object per request/response.
 - **Request (`ControlRequest`):**
@@ -356,7 +357,7 @@ Local CLI (`tailclip13`) communicates with the running daemon over a Unix domain
     "host": "MacBook-Pro",
     "bind": "100.64.0.1",
     "port": 9913,
-    "pairing_uri": "tailclip13://pair?host=100.64.0.1&port=9913&token=...&name=MacBook-Pro",
+    "pairing_uri": "tailclip://pair?host=100.64.0.1&port=9913&token=...&name=MacBook-Pro",
     "clients": [
       {
         "id": "550e8400-e29b-41d4-a716-446655440000",

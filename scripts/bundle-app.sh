@@ -6,7 +6,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 MACOS_DIR="${REPO_ROOT}/macos"
 BUILD_DIR="${REPO_ROOT}/build"
-APP_BUNDLE="${BUILD_DIR}/TailClip13.app"
+APP_BUNDLE="${BUILD_DIR}/TailClip.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
 MACOS_BIN_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
@@ -43,13 +43,13 @@ if [[ ! -f "${MENU_ICON_1X}" || ! -f "${MENU_ICON_2X}" || ! -f "${MENU_ICON_PAUS
   exit 1
 fi
 
-echo "==> Building TailClip13 release binary..."
+echo "==> Building TailClip release binary..."
 pushd "${MACOS_DIR}" >/dev/null
 swift build -c release --disable-sandbox
 BIN_DIR="$(swift build -c release --disable-sandbox --show-bin-path)"
 popd >/dev/null
 
-BUILT_BIN="${BIN_DIR}/TailClip13"
+BUILT_BIN="${BIN_DIR}/TailClip"
 if [[ ! -x "${BUILT_BIN}" ]]; then
   echo "Error: Release binary not found at ${BUILT_BIN}" >&2
   exit 1
@@ -75,7 +75,7 @@ echo "==> Assembling ${APP_BUNDLE}..."
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${MACOS_BIN_DIR}" "${RESOURCES_DIR}"
 
-cp "${BUILT_BIN}" "${MACOS_BIN_DIR}/TailClip13"
+cp "${BUILT_BIN}" "${MACOS_BIN_DIR}/TailClip"
 cp "${INFO_PLIST_SRC}" "${CONTENTS_DIR}/Info.plist"
 if ! iconutil -c icns "${ICONSET_DIR}" -o "${RESOURCES_DIR}/AppIcon.icns" 2>/dev/null; then
   echo "    (iconutil restricted in current environment; assembling .icns container directly)"
@@ -113,7 +113,7 @@ cp "${MENU_ICON_2X}" "${RESOURCES_DIR}/MenuBarIcon@2x.png"
 cp "${MENU_ICON_PAUSED_1X}" "${RESOURCES_DIR}/MenuBarIconPaused.png"
 cp "${MENU_ICON_PAUSED_2X}" "${RESOURCES_DIR}/MenuBarIconPaused@2x.png"
 
-chmod 0755 "${APP_BUNDLE}" "${CONTENTS_DIR}" "${MACOS_BIN_DIR}" "${RESOURCES_DIR}" "${MACOS_BIN_DIR}/TailClip13"
+chmod 0755 "${APP_BUNDLE}" "${CONTENTS_DIR}" "${MACOS_BIN_DIR}" "${RESOURCES_DIR}" "${MACOS_BIN_DIR}/TailClip"
 chmod 0644 "${CONTENTS_DIR}/Info.plist" "${RESOURCES_DIR}/AppIcon.icns" "${RESOURCES_DIR}/MenuBarIcon.png" "${RESOURCES_DIR}/MenuBarIcon@2x.png" "${RESOURCES_DIR}/MenuBarIconPaused.png" "${RESOURCES_DIR}/MenuBarIconPaused@2x.png"
 
 codesign --force --deep --sign - "${APP_BUNDLE}"
@@ -123,7 +123,7 @@ plutil -lint "${CONTENTS_DIR}/Info.plist"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${CONTENTS_DIR}/Info.plist")"
 LS_UI_ELEMENT="$(/usr/libexec/PlistBuddy -c "Print :LSUIElement" "${CONTENTS_DIR}/Info.plist")"
 
-if [[ "${BUNDLE_ID}" != "com.mugunth13labs.tailclip13" ]]; then
+if [[ "${BUNDLE_ID}" != "com.mugunth13labs.tailclip" ]]; then
   echo "Error: Unexpected CFBundleIdentifier '${BUNDLE_ID}' in Info.plist" >&2
   exit 1
 fi
