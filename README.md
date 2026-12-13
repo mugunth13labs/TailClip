@@ -8,8 +8,11 @@ Native clipboard, image, and file sync between **macOS** (`TailClip.app` / `tail
 
 ## Showcase
 
-<!-- Drag and drop docs/tailclip-showcase.mp4 here in GitHub's web README editor to replace this placeholder with an inline video player -->
-> **[Showcase Video Placeholder — replace by dragging `docs/tailclip-showcase.mp4` into GitHub's web README editor]**
+
+
+https://github.com/user-attachments/assets/58f63f70-9884-452f-964d-4e9faab745be
+
+
 
 ---
 
