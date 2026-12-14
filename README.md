@@ -49,10 +49,7 @@ https://github.com/user-attachments/assets/58f63f70-9884-452f-964d-4e9faab745be
 
 ## On your Android
 
-### How to Install the companion app: TailClip+
-
-> [!IMPORTANT]
-> Because **TailClip+** syncs your clipboard automatically in the background, Android requires a few extra security steps before you can turn it on.
+### How to Install the companion app: TailClip
 
 #### Step 1: Temporarily pause Android’s app scanner
 Android blocks background clipboard features on apps downloaded outside the Play Store unless you pause its scanner first.
@@ -65,27 +62,9 @@ Android blocks background clipboard features on apps downloaded outside the Play
 > **Additionally, for Samsung users:** Open your phone's **Settings** → **Security and privacy** → **Auto Blocker** and temporarily turn it **off**.
 
 #### Step 2: Download and install the app
-1. Download **`tailclip-full-release.apk`** from the [Releases page](https://github.com/mugunth13labs/TailClip/releases/latest).
+1. Download **`tailclip-standard-release.apk`** from the [Releases page](https://github.com/mugunth13labs/TailClip/releases/latest).
 2. Tap the downloaded file to install it.
 3. If your phone asks for permission to install apps from your browser (e.g., Chrome), tap **Settings** and toggle **Allow from this source** on, then go back and tap **Install**.
-
-#### Step 3: Turn on Automatic Sync (Accessibility)
-Android requires you to try turning the setting on first before it lets you unlock it.
-
-1. **Trigger the permission prompt:**
-   * Open your phone's **Settings → Accessibility**.
-   * Tap **Installed apps** *(or **Downloaded apps** / **Downloaded services**, depending on your phone brand)*.
-   * Tap **TailClip+** and try to turn it **On**.
-   * If it turns on right away, you're done! If you see a **"Restricted setting"** popup, tap **OK** and continue below.
-2. **Unlock restricted settings (Android 13+):**
-   * Open your phone's **Settings → Apps → TailClip+**.
-   * Tap the **three dots (`⋮`)** in the top-right corner and select **Allow restricted settings**.
-
-> [!TIP]
-> **Xiaomi / POCO / Redmi users:** Instead of the three dots, scroll down on the App Info page and turn on **Allow restricted settings** *(or disable **MIUI Optimization** in Developer Options if it stays grayed out)*.
-
-3. **Turn it on for good:**
-   * Go back to **Settings → Accessibility → Installed apps** *(or **Downloaded apps**)* → **TailClip+** and toggle it **On**.
 
 > [!TIP]
 > Once setup is complete, you can safely go back to the Play Store and turn **Play Protect** — and Samsung **Auto Blocker** — back on.
@@ -96,7 +75,7 @@ Android requires you to try turning the setting on first before it lets you unlo
 
 1. **Pair your devices:**
    * On your **Mac**, click the **`C.`** icon in the top Menu Bar to display your pairing QR code.
-   * On your **Android**, open **TailClip+**, tap **Scan Pairing QR**, and allow **Notifications**.
+   * On your **Android**, open **TailClip**, tap **Scan Pairing QR**, and allow **Notifications**.
 2. **Keep sync running smoothly:**
    * Set battery usage to **Unrestricted** so Android doesn't close the app in the background *(usually found under **Settings → Apps → TailClip+ → Battery** or **App battery usage**)*.
 
@@ -110,8 +89,10 @@ Android requires you to try turning the setting on first before it lets you unlo
 
 - **Mac → Android Text:** Press `⌘C` on any text (`< 256 KB`) — pushes instantly to Android clipboard over WebSocket.
 - **Mac → Android Images & Files:** Press `⌘C` in Finder — TailClip's Menu Bar popover appears with preview, target device picker (`All Devices` or specific phone + free space readout), and **Send**.
-- **Android → Mac Files:** Select files/photos → **Share → TailClip / TailClip+** — streams straight to `~/Downloads/` and places the file URL on your Mac pasteboard.
+- **Android → Mac Files:** Select files/photos → **Share → TailClip** — streams straight to `~/Downloads/` and places the file URL on your Mac pasteboard.
 - **Android → Mac 2FA / Text:** Highlight any code or text → tap **SendToMac** → press `⌘V` on your Mac.
+  <img width="408" height="372" alt="Screenshot 2026-12-14 at 6 17 18 PM" src="https://github.com/user-attachments/assets/72c930a2-9cfb-44cf-99ad-53b26d78121d" />
+
 
 ---
 
