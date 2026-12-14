@@ -15,53 +15,94 @@ https://github.com/user-attachments/assets/58f63f70-9884-452f-964d-4e9faab745be
 
 
 ---
+# Installation
 
-## Installation
-
-Download the latest release from [GitHub Releases](https://github.com/mugunth13labs/TailClip/releases/latest).
-
-### macOS (`macOS 14+`)
-
-**Option 1 — DMG (Recommended)**
-1. Download `TailClip.dmg` from [Releases](https://github.com/mugunth13labs/TailClip/releases/latest).
-2. Open the DMG and drag **TailClip.app** into **Applications**.
-3. Launch **TailClip** — the `C.` icon appears in your Menu Bar (zero Accessibility permissions required).
-   - *First-launch Gatekeeper warning:* Because the DMG is not notarized with a paid Apple Developer ID, run `xattr -cr /Applications/TailClip.app` (or click **Open Anyway** in **System Settings → Privacy & Security**).
-
-**Option 2 — Homebrew**
-```bash
-brew install --HEAD mugunth13labs/tap/tailclip
-```
+> [!IMPORTANT]
+> **Before you begin (Required):**
+> TailClip connects your devices over a free, private **Tailscale** network. Before installing TailClip:
+> 1. Install Tailscale on your [Mac](https://tailscale.com/docs/install/mac) and [Android](https://tailscale.com/docs/install/android) device.
+> 2. Sign in to **both** devices using the **same Google account** *(recommended for the fastest 1-click setup)*.
+> 3. Make sure Tailscale is **connected / running** on both devices before proceeding.
 
 ---
 
-### Android (`Android 8.0+ / minSdk 26`)
+## On your Mac
 
-Both editions use distinct package IDs and can be installed side-by-side:
+> [!NOTE]
+> Requires **macOS 14 (Sonoma) or later** and **Tailscale** running on your Mac. No Accessibility permissions are required.
 
-| Edition | APK | Accessibility Permission | How You Send from Android |
-|---|---|---|---|
-| **TailClip** | `tailclip-standard-release.apk` | None | `SendToMac` text selection menu, Android Share sheet, 1-tap button, Quick Settings tile |
-| **TailClip+** | `tailclip-full-release.apk` | Optional (Auto-Copy) | Everything in **TailClip** + automatic background Copy → Mac sync |
+1. Download **`TailClip.dmg`** from the [Releases page](https://github.com/mugunth13labs/TailClip/releases/latest).
+2. Double-click the downloaded file and drag **TailClip** into your **Applications** folder.
+3. Open **TailClip** from your Applications folder (or via Spotlight). Look for the **`C.`** icon in your top Menu Bar.
 
-#### Step-by-Step: Installing `TailClip` (`tailclip-standard-release.apk`)
+> [!IMPORTANT]
+> **If macOS blocks the app on first launch ("TailClip is damaged" or "Unidentified Developer"):**
+> Because the app isn't notarized through a paid Apple Developer account, macOS may block it. To bypass this:
+> 1. Open the **Terminal** app *(press `Cmd + Space`, type `Terminal`, and hit Enter)*.
+> 2. Paste the following command and press **Enter**:
+>    ```bash
+>    xattr -cr /Applications/TailClip.app
+>    ```
+> 3. Launch **TailClip** again.
 
-1. Download `tailclip-standard-release.apk` from [Releases](https://github.com/mugunth13labs/TailClip/releases/latest) on your Android device.
-2. Tap the APK to install. If prompted, enable **Install unknown apps** for your browser or file manager.
-   - *Samsung One UI 6+:* If blocked, temporarily disable **Settings → Security and privacy → Auto Blocker**, install, then re-enable it.
-   - *Google Play Protect:* When prompted, it is completely fine to tap **Scan app** before installing for an error-free install.
-3. Open **TailClip** and verify the **Tailscale VPN** row shows connected.
-4. On your Mac, click the `C.` Menu Bar icon → **Show Pairing QR…** (or run `tailclip pair`).
-5. In **TailClip** on Android, tap **Scan Pairing QR** (uses Google Code Scanner; zero camera permission required).
-6. Grant **Notifications** (Android 13+) and set **Battery → Unrestricted** so background sync stays connected.
+---
 
-#### Step-by-Step: Installing `TailClip+` (`tailclip-full-release.apk`)
+## On your Android
 
-1. Before installing, explicitly pause **Google Play Protect** (**Play Store → Profile icon → Play Protect → Settings ⚙️ → turn off "Scan apps with Play Protect"**) so Android allows enabling Accessibility settings.
-2. Download and install `tailclip-full-release.apk` from [Releases](https://github.com/mugunth13labs/TailClip/releases/latest) *(on Samsung One UI 6+, temporarily disable **Auto Blocker** if blocked)*.
-3. Open **TailClip+**, pair via **Scan Pairing QR**, and grant **Notifications** + **Battery → Unrestricted**.
-4. *(Android 13–15)* Go to **Settings → Apps → TailClip+ → `⋮` (top-right) → Allow restricted settings**.
-5. Go to **Settings → Accessibility → Installed apps → TailClip+** and enable it to activate automatic Copy → Mac sync.
+### How to Install the companion app: TailClip+
+
+> [!IMPORTANT]
+> Because **TailClip+** syncs your clipboard automatically in the background, Android requires a few extra security steps before you can turn it on.
+
+#### Step 1: Temporarily pause Android’s app scanner
+Android blocks background clipboard features on apps downloaded outside the Play Store unless you pause its scanner first.
+
+1. Open the **Google Play Store** and tap your **profile picture** (top-right).
+2. Tap **Play Protect** → **Settings** (gear icon ⚙️).
+3. Turn **off** *"Scan apps with Play Protect"*.
+
+> [!NOTE]
+> **Additionally, for Samsung users:** Open your phone's **Settings** → **Security and privacy** → **Auto Blocker** and temporarily turn it **off**.
+
+#### Step 2: Download and install the app
+1. Download **`tailclip-full-release.apk`** from the [Releases page](https://github.com/mugunth13labs/TailClip/releases/latest).
+2. Tap the downloaded file to install it.
+3. If your phone asks for permission to install apps from your browser (e.g., Chrome), tap **Settings** and toggle **Allow from this source** on, then go back and tap **Install**.
+
+#### Step 3: Turn on Automatic Sync (Accessibility)
+Android requires you to try turning the setting on first before it lets you unlock it.
+
+1. **Trigger the permission prompt:**
+   * Open your phone's **Settings → Accessibility**.
+   * Tap **Installed apps** *(or **Downloaded apps** / **Downloaded services**, depending on your phone brand)*.
+   * Tap **TailClip+** and try to turn it **On**.
+   * If it turns on right away, you're done! If you see a **"Restricted setting"** popup, tap **OK** and continue below.
+2. **Unlock restricted settings (Android 13+):**
+   * Open your phone's **Settings → Apps → TailClip+**.
+   * Tap the **three dots (`⋮`)** in the top-right corner and select **Allow restricted settings**.
+
+> [!TIP]
+> **Xiaomi / POCO / Redmi users:** Instead of the three dots, scroll down on the App Info page and turn on **Allow restricted settings** *(or disable **MIUI Optimization** in Developer Options if it stays grayed out)*.
+
+3. **Turn it on for good:**
+   * Go back to **Settings → Accessibility → Installed apps** *(or **Downloaded apps**)* → **TailClip+** and toggle it **On**.
+
+> [!TIP]
+> Once setup is complete, you can safely go back to the Play Store and turn **Play Protect** — and Samsung **Auto Blocker** — back on.
+
+---
+
+## After Installing on Both Devices
+
+1. **Pair your devices:**
+   * On your **Mac**, click the **`C.`** icon in the top Menu Bar to display your pairing QR code.
+   * On your **Android**, open **TailClip+**, tap **Scan Pairing QR**, and allow **Notifications**.
+2. **Keep sync running smoothly:**
+   * Set battery usage to **Unrestricted** so Android doesn't close the app in the background *(usually found under **Settings → Apps → TailClip+ → Battery** or **App battery usage**)*.
+
+> [!TIP]
+> **Tadaa — You're done! 🎉** The friction is removed for good. Copy anything on your phone and it's instantly ready to paste on your Mac.
+
 
 ---
 
