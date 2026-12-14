@@ -91,8 +91,8 @@ Android blocks background clipboard features on apps downloaded outside the Play
 - **Mac → Android Images & Files:** Press `⌘C` in Finder — TailClip's Menu Bar popover appears with preview, target device picker (`All Devices` or specific phone + free space readout), and **Send**.
 - **Android → Mac Files:** Select files/photos → **Share → TailClip** — streams straight to `~/Downloads/` and places the file URL on your Mac pasteboard.
 - **Android → Mac 2FA / Text:** Highlight any code or text → tap **SendToMac** or send last copied text from anywhere from the notification (**Send Clip** - at the moment this feature is still in development; will release patch soon!)  → press `⌘V` on your Mac.
-  <img width="408" height="372" alt="Screenshot 2026-12-14 at 6 17 18 PM" src="https://github.com/user-attachments/assets/72c930a2-9cfb-44cf-99ad-53b26d78121d" />
-  <img width="414" height="450" alt="Screenshot 2026-12-14 at 6 29 17 PM" src="https://github.com/user-attachments/assets/d9735360-62d7-4ca2-8670-38e997ca90b2" />
+- 
+  <img width="408" height="372" alt="Screenshot 2026-12-14 at 6 17 18 PM" src="https://github.com/user-attachments/assets/72c930a2-9cfb-44cf-99ad-53b26d78121d" /> <img width="414" height="450" alt="Screenshot 2026-12-14 at 6 29 17 PM" src="https://github.com/user-attachments/assets/d9735360-62d7-4ca2-8670-38e997ca90b2" />
 
 
 
