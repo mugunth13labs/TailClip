@@ -65,6 +65,7 @@ Android blocks background clipboard features on apps downloaded outside the Play
 1. Download **`tailclip-standard-release.apk`** from the [Releases page](https://github.com/mugunth13labs/TailClip/releases/latest).
 2. Tap the downloaded file to install it.
 3. If your phone asks for permission to install apps from your browser (e.g., Chrome), tap **Settings** and toggle **Allow from this source** on, then go back and tap **Install**.
+<img width="960" height="540" alt="20261214_224253" src="https://github.com/user-attachments/assets/26ccf6ce-316f-42f7-b0c9-e3edb0843c52" />
 
 > [!TIP]
 > Once setup is complete, you can safely go back to the Play Store and turn **Play Protect** — and Samsung **Auto Blocker** — back on.
@@ -76,8 +77,15 @@ Android blocks background clipboard features on apps downloaded outside the Play
 1. **Pair your devices:**
    * On your **Mac**, click the **`C.`** icon in the top Menu Bar to display your pairing QR code.
    * On your **Android**, open **TailClip**, tap **Scan Pairing QR**, and allow **Notifications**.
+
+<img width="615" height="825" alt="20261214_225015" src="https://github.com/user-attachments/assets/6371d93b-0c8f-4b71-9557-745ac83d896a" />
+
 2. **Keep sync running smoothly:**
    * Set battery usage to **Unrestricted** so Android doesn't close the app in the background *(usually found under **Settings → Apps → TailClip+ → Battery** or **App battery usage**)*.
+
+
+<img width="960" height="540" alt="20261214_225558" src="https://github.com/user-attachments/assets/04825315-9e08-4aed-adf9-af333f520dad" />
+
 
 > [!TIP]
 > **Tadaa — You're done! 🎉** The friction is removed for good. Copy anything on your phone and it's instantly ready to paste on your Mac.
