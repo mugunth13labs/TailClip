@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import android.service.quicksettings.TileService
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -379,13 +380,14 @@ class SyncService : Service() {
         )
 
         val mac = state.macName.ifBlank { state.host.ifBlank { "Mac" } }
-        val statusLine = when (state.connectionState) {
-            ConnectionState.NOT_PAIRED -> "${getString(R.string.app_name)} · ${getString(R.string.status_not_paired)}"
-            ConnectionState.DISCONNECTED -> "${getString(R.string.app_name)} · Disconnected"
-            ConnectionState.CONNECTING -> "${getString(R.string.app_name)} · Connecting to $mac…"
-            ConnectionState.CONNECTED -> "${getString(R.string.app_name)} · Connected to $mac"
-            ConnectionState.PAUSED -> "${getString(R.string.app_name)} · Paused ($mac)"
+        val compactStatus = when (state.connectionState) {
+            ConnectionState.NOT_PAIRED -> getString(R.string.status_not_paired)
+            ConnectionState.DISCONNECTED -> "Disconnected"
+            ConnectionState.CONNECTING -> "Connecting to $mac…"
+            ConnectionState.CONNECTED -> "Connected to $mac"
+            ConnectionState.PAUSED -> "Paused ($mac)"
         }
+        val statusLine = "${getString(R.string.app_name)} · $compactStatus"
 
         val sendClipIntent = PendingIntent.getActivity(
             this,
@@ -408,19 +410,28 @@ class SyncService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val helpText = getString(R.string.notif_send_to_mac_help)
+        val contentView = RemoteViews(packageName, R.layout.notification_persistent).apply {
+            setTextViewText(R.id.notif_title, compactStatus)
+            setTextViewText(R.id.notif_subtitle, helpText)
+            setOnClickPendingIntent(R.id.notif_send_button, sendClipIntent)
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_sync)
             .setContentTitle(statusLine)
-            .setContentText(getString(R.string.notif_send_to_mac_help))
+            .setContentText(helpText)
             .setContentIntent(openAppIntent)
             .setDeleteIntent(restoreIntent)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(contentView)
+            .setCustomBigContentView(contentView)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .addAction(0, getString(R.string.notif_send_to_mac_button), sendClipIntent)
             .build().apply {
                 flags = flags or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR
             }
