@@ -102,9 +102,9 @@ TailClip operates with **zero Accessibility Services**, utilizing native Android
 - **Mac → Android Text:** Press `⌘C` on any text (`< 256 KB`) — pushes instantly to Android clipboard over WebSocket.
 - **Mac → Android Images & Files:** Press `⌘C` in Finder — TailClip's Menu Bar popover appears with preview, target device picker (`All Devices` or specific phone + free space readout), and **Send**.
 - **Android → Mac Files & Images:** Select files/photos → **Share → TailClip** — streams straight to `~/Downloads/` and places the file URL on your Mac pasteboard.
-- **Android → Mac Text / 2FA:** Highlight any text or code → tap **SendToMac** in the text-selection context menu (`ACTION_PROCESS_TEXT`), use the minimal persistent notification **"SendToMac"** button / **"Send Clipboard Now"** from within the app, then press `⌘V` on your Mac.
-- 
-  <img width="408" height="372" alt="Screenshot 2026-12-14 at 6 17 18 PM" src="https://github.com/user-attachments/assets/72c930a2-9cfb-44cf-99ad-53b26d78121d" /> <img width="414" height="450" alt="Screenshot 2026-12-14 at 6 29 17 PM" src="https://github.com/user-attachments/assets/d9735360-62d7-4ca2-8670-38e997ca90b2" />
+- **Android → Mac Text / 2FA:** Highlight any text or code → tap **SendToMac** in the text-selection context menu (`ACTION_PROCESS_TEXT`), use the minimal persistent notification **"SendToMac"** button, then press `⌘V` on your Mac.
+  
+<img width="750" alt="Send to Mac in One Click feature drop" src="https://github.com/user-attachments/assets/1e69f4c4-f089-410b-9e93-e119441be2f9" />
 
 
 
