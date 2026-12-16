@@ -86,6 +86,14 @@
             android:taskAffinity=""
             android:theme="@style/Theme.TailClip.Translucent" />
 
+        <activity
+            android:name=".OpenFolderActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.TailClip.Translucent" />
+
         <service
             android:name=".SyncService"
             android:exported="false"

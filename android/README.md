@@ -7,25 +7,19 @@ Namespace: `com.mugunth13labs.tailclip` (`minSdk = 26`, `targetSdk = 35`, `compi
 
 ---
 
-## Two Side-by-Side Editions (`TailClip` vs `TailClip+`)
+## Zero Accessibility Services & Android Interaction
 
-TailClip ships two release editions with distinct application IDs so you can install either one—or both side-by-side:
+TailClip operates with **zero Accessibility Services** (zero `BIND_ACCESSIBILITY_SERVICE` in manifest), meaning it works cleanly and safely alongside strict banking apps and enterprise mobile security policies.
 
-| Edition (Flavor) | Application ID | CI Artifact | Auto-Copy Accessibility Service | How You Send from Android |
-|---|---|---|---|---|
-| **`TailClip`** (`standard`) | `com.mugunth13labs.tailclip` | `tailclip-standard-release.apk` | **Omitted** (zero `BIND_ACCESSIBILITY_SERVICE` in manifest) | **"SendToMac"** text selection context menu (`ACTION_PROCESS_TEXT`), **Share** menu, 1-tap **Send Clipboard Now** button, and Quick Settings tile |
-| **`TailClip+`** (`full`) | `com.mugunth13labs.tailclip.full` | `tailclip-full-release.apk` | Included (`ClipboardAccessibilityService`) for advanced users | Automatic Copy → Mac sync, plus **"SendToMac"** text selection context menu (`ACTION_PROCESS_TEXT`), **Share** menu, **Send Clipboard Now** button, and Quick Settings tile |
-
-- **Recommended for most users:** Install **`TailClip`** (`tailclip-standard-release.apk`) for zero Accessibility permissions—just select any text in any app and tap **SendToMac** in the context menu, or use the Share sheet / Send Clipboard Now button.
-- **For advanced users who want automatic Copy → Mac sync:** Install **`TailClip+`** (`tailclip-full-release.apk`) and enable Auto-Copy via the Accessibility service.
+### How You Send from Android to Mac:
+- **`SendToMac` Text Selection Context Menu:** Highlight any text or 2FA code in any app → tap **SendToMac** (`ACTION_PROCESS_TEXT`).
+- **Persistent Notification:** Use the minimal persistent **"SendToMac"** notification button.
+- **In-App Control:** Tap **"Send Clipboard Now"** within the TailClip app or use the Quick Settings tile.
+- **Android Share Sheet:** Select files or photos → **Share → TailClip** to stream directly to `~/Downloads/` on your Mac.
 
 ### Sideloading Note (Samsung Auto Blocker & Google Play Protect)
-
-- **Samsung Auto Blocker (One UI 6+):** If Samsung Auto Blocker is enabled, it may block sideloading APKs or restrict Accessibility settings. Temporarily disable Auto Blocker (or allow the install once) in **Settings → Security and privacy → Auto Blocker**.
+- **Samsung Auto Blocker (One UI 6+):** If Samsung Auto Blocker is enabled, it may block sideloading APKs. Temporarily disable Auto Blocker (or allow the install once) in **Settings → Security and privacy → Auto Blocker**.
 - **Google Play Protect:** Play Protect may prompt a one-time security scan the first time you sideload an APK outside the Play Store.
-- **Android 13–15 Restricted Settings (`TailClip+` / `full` APK only):** If you install `TailClip+` and want automatic Copy → Mac sync, Android requires a one-time approval before enabling Accessibility:
-  1. Open **App Info** (from the Quick Setup sheet or Auto-Copy dialog) → tap `⋮` (top-right) → **Allow restricted settings**.
-  2. Open **Accessibility** → enable **TailClip+ Auto-Copy**.
 
 ---
 
@@ -35,7 +29,7 @@ TailClip uses a clean Samsung One UI monochrome interface (Light + Pure AMOLED B
 
 1. **Tailscale VPN:** The **Status** card checks for an active VPN interface (`NetworkCapabilities.TRANSPORT_VPN`) and provides a 1-tap shortcut to open Tailscale so both Mac and Android are confirmed on the same tailnet.
 2. **Pair with Your Mac:** Tap **Scan Pairing QR** (uses Google Code Scanner with zero camera permission) to scan the `tailclip://pair?...` QR code from the Mac menu bar, or tap **Enter Details Manually** to expand the **Connection & Pairing** accordion (Host, Port, Device Name, Token).
-3. **Background & Auto-Copy:** Use the Quick Setup permission pills for **Notifications** (`POST_NOTIFICATIONS` on Android 13+), **Unrestricted Battery**, and (`TailClip+` only) the one-time **Restricted Settings + Accessibility** flow.
+3. **Background Sync:** Use the Quick Setup permission pills for **Notifications** (`POST_NOTIFICATIONS` on Android 13+) and **Unrestricted Battery**.
 
 ---
 
@@ -46,21 +40,20 @@ On a machine with **JDK 17+** and **Android SDK 35** (`ANDROID_HOME` set):
 ```bash
 cd android
 
-# Run unit tests for both editions (PairingAndProtocolTest)
-./gradlew testFullDebugUnitTest testStandardDebugUnitTest
+# Run unit tests
+./gradlew testDebugUnitTest
 
-# Build debug APKs
-./gradlew assembleFullDebug assembleStandardDebug
+# Build debug APK
+./gradlew assembleDebug
 
-# Build minified, non-debuggable release APKs
-./gradlew assembleFullRelease assembleStandardRelease
+# Build minified, non-debuggable release APK
+./gradlew assembleRelease
 ```
 
-Release APKs (`isDebuggable = false`, `isMinifyEnabled = true`, `isShrinkResources = true`) are written to:
-- `android/app/build/outputs/apk/standard/release/app-standard-release.apk` (`TailClip`)
-- `android/app/build/outputs/apk/full/release/app-full-release.apk` (`TailClip+`)
+Release APK (`isDebuggable = false`, `isMinifyEnabled = true`, `isShrinkResources = true`) is written to:
+- `android/app/build/outputs/apk/release/app-release.apk` (`TailClip`)
 
-GitHub Actions (`.github/workflows/android-apk.yml`) runs both unit test suites and uploads `tailclip-standard-release.apk` and `tailclip-full-release.apk` on every push/PR/dispatch.
+GitHub Actions (`.github/workflows/android-apk.yml`) runs unit tests and uploads `tailclip-release.apk` on every push/PR/dispatch.
 
 ### Release Signing (`TAILCLIP_KEYSTORE_*`)
 
@@ -81,5 +74,5 @@ GitHub Actions (`.github/workflows/android-apk.yml`) runs both unit test suites 
 ### Note on `gradle-wrapper.jar`
 
 If `gradle/wrapper/gradle-wrapper.jar` is not present locally:
-- If `gradle` is installed on your PATH, `./gradlew assembleFullRelease assembleStandardRelease` automatically falls back to `gradle` (or run `gradle wrapper --gradle-version 8.9` once to materialize `gradle/wrapper/gradle-wrapper.jar`).
+- If `gradle` is installed on your PATH, `./gradlew assembleRelease` automatically falls back to `gradle` (or run `gradle wrapper --gradle-version 8.9` once to materialize `gradle/wrapper/gradle-wrapper.jar`).
 - Alternatively, open `android/` directly in Android Studio, which bootstraps the Gradle 8.9 wrapper automatically.

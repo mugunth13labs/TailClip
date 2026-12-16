@@ -1,6 +1,6 @@
 # TailClip
 
-Native clipboard, image, and file sync between **macOS** (`TailClip.app` / `tailclip`) and **Android** (`TailClip` / `TailClip+`) directly over your private **Tailscale** network. Zero cloud, zero external servers.
+Native clipboard, image, and file sync between **macOS** (`TailClip.app` / `tailclip`) and **Android** (`TailClip`) directly over your private **Tailscale** network. Zero cloud, zero external servers.
 
 > **Prerequisite:** Install [Tailscale](https://tailscale.com) on both your Mac and Android device and sign into the same tailnet.
 
@@ -51,8 +51,11 @@ https://github.com/user-attachments/assets/58f63f70-9884-452f-964d-4e9faab745be
 
 ### How to Install the companion app: TailClip
 
+> [!NOTE]
+> **Zero Accessibility Services:** TailClip requires **zero Accessibility permissions**, meaning it works cleanly and safely alongside strict banking apps and enterprise mobile security policies.
+
 #### Step 1: Temporarily pause Android’s app scanner
-Android blocks background clipboard features on apps downloaded outside the Play Store unless you pause its scanner first.
+Android blocks background companion features on apps downloaded outside the Play Store unless you pause its scanner first.
 
 1. Open the **Google Play Store** and tap your **profile picture** (top-right).
 2. Tap **Play Protect** → **Settings** (gear icon ⚙️).
@@ -62,7 +65,7 @@ Android blocks background clipboard features on apps downloaded outside the Play
 > **Additionally, for Samsung users:** Open your phone's **Settings** → **Security and privacy** → **Auto Blocker** and temporarily turn it **off**.
 
 #### Step 2: Download and install the app
-1. Download **`tailclip-standard-release.apk`** from the [Releases page](https://github.com/mugunth13labs/TailClip/releases/latest).
+1. Download **`tailclip-release.apk`** from the [Releases page](https://github.com/mugunth13labs/TailClip/releases/latest).
 2. Tap the downloaded file to install it.
 3. If your phone asks for permission to install apps from your browser (e.g., Chrome), tap **Settings** and toggle **Allow from this source** on, then go back and tap **Install**.
 <img width="960" height="540" alt="20261214_224253" src="https://github.com/user-attachments/assets/26ccf6ce-316f-42f7-b0c9-e3edb0843c52" />
@@ -81,7 +84,7 @@ Android blocks background clipboard features on apps downloaded outside the Play
 <img width="615" height="825" alt="20261214_225015" src="https://github.com/user-attachments/assets/6371d93b-0c8f-4b71-9557-745ac83d896a" />
 
 2. **Keep sync running smoothly:**
-   * Set battery usage to **Unrestricted** so Android doesn't close the app in the background *(usually found under **Settings → Apps → TailClip+ → Battery** or **App battery usage**)*.
+   * Set battery usage to **Unrestricted** so Android doesn't close the app in the background *(usually found under **Settings → Apps → TailClip → Battery** or **App battery usage**)*.
 
 
 <img width="960" height="540" alt="20261214_225558" src="https://github.com/user-attachments/assets/04825315-9e08-4aed-adf9-af333f520dad" />
@@ -95,10 +98,11 @@ Android blocks background clipboard features on apps downloaded outside the Play
 
 ## Everyday Usage
 
+TailClip operates with **zero Accessibility Services**, utilizing native Android interaction channels:
 - **Mac → Android Text:** Press `⌘C` on any text (`< 256 KB`) — pushes instantly to Android clipboard over WebSocket.
 - **Mac → Android Images & Files:** Press `⌘C` in Finder — TailClip's Menu Bar popover appears with preview, target device picker (`All Devices` or specific phone + free space readout), and **Send**.
-- **Android → Mac Files:** Select files/photos → **Share → TailClip** — streams straight to `~/Downloads/` and places the file URL on your Mac pasteboard.
-- **Android → Mac 2FA / Text:** Highlight any code or text → tap **SendToMac** or send last copied text from anywhere from the notification (**Send Clip** - at the moment this feature is still in development; will release patch soon!)  → press `⌘V` on your Mac.
+- **Android → Mac Files & Images:** Select files/photos → **Share → TailClip** — streams straight to `~/Downloads/` and places the file URL on your Mac pasteboard.
+- **Android → Mac Text / 2FA:** Highlight any text or code → tap **SendToMac** in the text-selection context menu (`ACTION_PROCESS_TEXT`), use the minimal persistent notification **"SendToMac"** button / **"Send Clipboard Now"** from within the app, then press `⌘V` on your Mac.
 - 
   <img width="408" height="372" alt="Screenshot 2026-12-14 at 6 17 18 PM" src="https://github.com/user-attachments/assets/72c930a2-9cfb-44cf-99ad-53b26d78121d" /> <img width="414" height="450" alt="Screenshot 2026-12-14 at 6 29 17 PM" src="https://github.com/user-attachments/assets/d9735360-62d7-4ca2-8670-38e997ca90b2" />
 
@@ -151,8 +155,9 @@ cd macos && swift test    # Run unit tests
 
 ```bash
 cd android
-./gradlew testFullDebugUnitTest testStandardDebugUnitTest
-./gradlew assembleFullRelease assembleStandardRelease
+./gradlew testDebugUnitTest
+./gradlew assembleDebug
+./gradlew assembleRelease
 ```
 
 Optional signing env vars: `TAILCLIP_KEYSTORE_PATH`, `TAILCLIP_KEYSTORE_TYPE` (default `PKCS12`), `TAILCLIP_KEYSTORE_PASSWORD`, `TAILCLIP_KEY_ALIAS`, `TAILCLIP_KEY_PASSWORD` (falls back to `android/app/debug.keystore`).

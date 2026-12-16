@@ -153,64 +153,7 @@
                     android:layout_marginEnd="18dp"
                     android:background="@color/divider" />
 
-                <!-- Row 2 (Full flavor): Auto-Copy with custom animated One UI pill switch -->
-                <LinearLayout
-                    android:id="@+id/autoCopyRow"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_row_ripple"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:minHeight="54dp"
-                    android:orientation="horizontal"
-                    android:paddingStart="18dp"
-                    android:paddingTop="10dp"
-                    android:paddingEnd="18dp"
-                    android:paddingBottom="10dp">
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="12dp"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="@string/row_auto_copy_title"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/autoCopySubtitle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="@string/row_auto_copy_off"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-
-                    <FrameLayout
-                        android:id="@+id/autoCopySwitchTrack"
-                        android:layout_width="48dp"
-                        android:layout_height="28dp"
-                        android:background="@drawable/bg_switch_track"
-                        android:padding="3dp">
-
-                        <View
-                            android:id="@+id/autoCopySwitchThumb"
-                            android:layout_width="22dp"
-                            android:layout_height="22dp"
-                            android:layout_gravity="start|center_vertical"
-                            android:background="@drawable/bg_switch_thumb" />
-                    </FrameLayout>
-                </LinearLayout>
-
-                <!-- Row 2 (Standard flavor): SendToMac context menu status -->
+                <!-- SendToMac context menu status -->
                 <LinearLayout
                     android:id="@+id/sendToMacRow"
                     android:layout_width="match_parent"
@@ -221,8 +164,7 @@
                     android:paddingStart="18dp"
                     android:paddingTop="10dp"
                     android:paddingEnd="18dp"
-                    android:paddingBottom="10dp"
-                    android:visibility="gone">
+                    android:paddingBottom="10dp">
 
                     <LinearLayout
                         android:layout_width="0dp"

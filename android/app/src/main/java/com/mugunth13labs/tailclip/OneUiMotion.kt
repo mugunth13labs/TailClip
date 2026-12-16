@@ -66,49 +66,6 @@ object OneUiMotion {
         }
     }
 
-    fun updateOneUiSwitch(
-        track: View,
-        thumb: View,
-        checked: Boolean,
-        animate: Boolean = true
-    ) {
-        val context = track.context
-        val travelPx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            20f,
-            context.resources.displayMetrics
-        )
-        val targetX = if (checked) travelPx else 0f
-        val offColor = ContextCompat.getColor(context, R.color.switch_track_off)
-        val onColor = ContextCompat.getColor(context, R.color.switch_track_on)
-        val targetColor = if (checked) onColor else offColor
-
-        val previousChecked = track.tag as? Boolean
-        track.tag = checked
-
-        if (!animate || previousChecked == null || previousChecked == checked) {
-            thumb.translationX = targetX
-            track.backgroundTintList = ColorStateList.valueOf(targetColor)
-            return
-        }
-
-        SpringAnimation(thumb, DynamicAnimation.TRANSLATION_X, targetX).apply {
-            spring = SpringForce(targetX).apply {
-                stiffness = SWITCH_STIFFNESS
-                dampingRatio = SWITCH_DAMPING
-            }
-            start()
-        }
-
-        val startColor = if (checked) offColor else onColor
-        ValueAnimator.ofObject(ArgbEvaluator(), startColor, targetColor).apply {
-            duration = 200L
-            addUpdateListener { anim ->
-                track.backgroundTintList = ColorStateList.valueOf(anim.animatedValue as Int)
-            }
-            start()
-        }
-    }
 
     fun applyHeaderCollapse(
         scrollY: Int,

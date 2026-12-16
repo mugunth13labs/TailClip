@@ -24,7 +24,7 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Run unit tests & build release APKs
+      - name: Run unit tests & build release APK
         working-directory: android
         env:
           TAILCLIP_KEYSTORE_BASE64: ${{ secrets.TAILCLIP_KEYSTORE_BASE64 }}
@@ -41,24 +41,16 @@ jobs:
             trap 'rm -f "$RUNNER_TEMP/tailclip-release.p12"' EXIT
             printf '%s' "$TAILCLIP_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$RUNNER_TEMP/tailclip-release.p12"
             export TAILCLIP_KEYSTORE_PATH="$RUNNER_TEMP/tailclip-release.p12"
-            echo "Signing release APKs with release keystore secret (alias: $TAILCLIP_KEY_ALIAS)"
+            echo "Signing release APK with release keystore secret (alias: $TAILCLIP_KEY_ALIAS)"
           else
             echo "TAILCLIP_KEYSTORE_BASE64 not set; falling back to debug.keystore"
           fi
-          gradle testFullDebugUnitTest testStandardDebugUnitTest assembleFullRelease assembleStandardRelease
+          gradle testDebugUnitTest assembleRelease
 
-      - name: Upload full release APK
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: tailclip-full-release.apk
-          path: android/app/build/outputs/apk/full/release/app-full-release.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload standard release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: tailclip-standard-release.apk
-          path: android/app/build/outputs/apk/standard/release/app-standard-release.apk
+          name: tailclip-release.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30

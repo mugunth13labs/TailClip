@@ -20,6 +20,34 @@ enum class TransferDirection {
     DOWNLOAD
 }
 
+enum class SavedFolderTarget {
+    PICTURES,
+    DOWNLOADS
+}
+
+data class TransferBatch(
+    val direction: TransferDirection,
+    val totalCount: Int,
+    val completedCount: Int = 0,
+    val failedCount: Int = 0,
+    val cancelledCount: Int = 0,
+    val currentFilename: String = "",
+    val bytesTransferred: Long = 0L,
+    val totalBytes: Long = 0L,
+    val folderTarget: SavedFolderTarget = SavedFolderTarget.DOWNLOADS,
+    val mimeTypes: List<String> = emptyList()
+) {
+    val isActive: Boolean
+        get() = (completedCount + failedCount + cancelledCount) < totalCount
+
+    val percent: Int
+        get() = if (totalBytes > 0) {
+            ((bytesTransferred * 100L) / totalBytes).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+}
+
 data class ActiveTransfer(
     val id: String,
     val direction: TransferDirection,
@@ -53,7 +81,8 @@ data class TrackerState(
     val host: String = "",
     val port: Int = TailClipConfig.DEFAULT_PORT,
     val activeTransfer: ActiveTransfer? = null,
-    val lastOutcome: TransferOutcome? = null
+    val lastOutcome: TransferOutcome? = null,
+    val transferBatch: TransferBatch? = null
 )
 
 object TransferTracker {
@@ -158,39 +187,90 @@ object TransferTracker {
         }
     }
 
+    private data class FileProgress(val bytes: Long, val total: Long, val mime: String)
+    private val fileProgressMap = ConcurrentHashMap<String, FileProgress>()
+
+    fun prepareBatch(direction: TransferDirection, totalCount: Int, trackInBatch: Boolean = true) {
+        if (!trackInBatch) return
+        fileProgressMap.clear()
+        _state.update {
+            it.copy(
+                transferBatch = TransferBatch(
+                    direction = direction,
+                    totalCount = totalCount,
+                    folderTarget = SavedFolderTarget.DOWNLOADS
+                )
+            )
+        }
+    }
+
+    fun clearTransferBatch() {
+        fileProgressMap.clear()
+        _state.update { it.copy(transferBatch = null) }
+    }
+
     fun startTransfer(
         id: String,
         direction: TransferDirection,
         filename: String,
-        totalBytes: Long
+        totalBytes: Long,
+        mime: String = "",
+        trackInBatch: Boolean = true
     ) {
         cancelledIds.remove(id)
-        _state.update {
-            it.copy(
-                activeTransfer = ActiveTransfer(
-                    id = id,
-                    direction = direction,
-                    filename = filename,
-                    bytesTransferred = 0L,
-                    totalBytes = totalBytes
-                )
+        _state.update { current ->
+            val active = ActiveTransfer(
+                id = id,
+                direction = direction,
+                filename = filename,
+                bytesTransferred = 0L,
+                totalBytes = totalBytes
             )
+            var batch = current.transferBatch
+            if (trackInBatch) {
+                if (batch == null) {
+                    batch = TransferBatch(
+                        direction = direction,
+                        totalCount = 1,
+                        currentFilename = filename,
+                        totalBytes = totalBytes,
+                        mimeTypes = listOf(mime)
+                    )
+                } else {
+                    batch = batch.copy(currentFilename = filename)
+                }
+            }
+            current.copy(
+                activeTransfer = active,
+                transferBatch = if (trackInBatch) batch else current.transferBatch
+            )
+        }
+        if (trackInBatch) {
+            fileProgressMap[id] = FileProgress(0L, totalBytes, mime)
+            recalculateBatch()
         }
     }
 
     fun updateProgress(id: String, bytesTransferred: Long, totalBytes: Long) {
         _state.update { current ->
             val active = current.activeTransfer
-            if (active != null && active.id == id) {
-                current.copy(
-                    activeTransfer = active.copy(
-                        bytesTransferred = bytesTransferred,
-                        totalBytes = if (totalBytes > 0) totalBytes else active.totalBytes
-                    )
+            val updatedActive = if (active != null && active.id == id) {
+                active.copy(
+                    bytesTransferred = bytesTransferred,
+                    totalBytes = if (totalBytes > 0) totalBytes else active.totalBytes
                 )
             } else {
-                current
+                active
             }
+            current.copy(activeTransfer = updatedActive)
+        }
+        if (fileProgressMap.containsKey(id)) {
+            val old = fileProgressMap[id]!!
+            fileProgressMap[id] = old.copy(
+                bytes = bytesTransferred,
+                total = if (totalBytes > 0) totalBytes else old.total
+            )
+            recalculateBatch()
         }
     }
 
@@ -213,6 +293,71 @@ object TransferTracker {
                     filename = filename,
                     success = success,
                     message = message
+                )
+            )
+        }
+        if (fileProgressMap.containsKey(id)) {
+            val old = fileProgressMap[id]!!
+            fileProgressMap[id] = old.copy(bytes = old.total.coerceAtLeast(old.bytes))
+            recalculateBatchFinished(id, success)
+        }
+    }
+
+    private fun recalculateBatch() {
+        val map = fileProgressMap
+        var totalBytesSum = 0L
+        var transferredSum = 0L
+        val allMimes = mutableListOf<String>()
+        for ((_, fp) in map) {
+            transferredSum += fp.bytes
+            totalBytesSum += fp.total
+            allMimes.add(fp.mime)
+        }
+
+        _state.update { current ->
+            val batch = current.transferBatch ?: return@update current
+            val allImages = allMimes.isNotEmpty() && allMimes.all { it.startsWith("image/") }
+            val folderTarget = if (allImages) SavedFolderTarget.PICTURES else SavedFolderTarget.DOWNLOADS
+            current.copy(
+                transferBatch = batch.copy(
+                    bytesTransferred = transferredSum,
+                    totalBytes = totalBytesSum,
+                    folderTarget = folderTarget,
+                    mimeTypes = allMimes
+                )
+            )
+        }
+    }
+
+    private fun recalculateBatchFinished(id: String, success: Boolean) {
+        _state.update { current ->
+            val batch = current.transferBatch ?: return@update current
+            val cancelled = cancelledIds.contains(id) || isCancelled(id)
+            val completed = batch.completedCount + if (success && !cancelled) 1 else 0
+            val failed = batch.failedCount + if (!success && !cancelled) 1 else 0
+            val canc = batch.cancelledCount + if (cancelled) 1 else 0
+
+            val map = fileProgressMap
+            var totalBytesSum = 0L
+            var transferredSum = 0L
+            val allMimes = mutableListOf<String>()
+            for ((_, fp) in map) {
+                transferredSum += fp.bytes
+                totalBytesSum += fp.total
+                allMimes.add(fp.mime)
+            }
+            val allImages = allMimes.isNotEmpty() && allMimes.all { it.startsWith("image/") }
+            val folderTarget = if (allImages) SavedFolderTarget.PICTURES else SavedFolderTarget.DOWNLOADS
+
+            current.copy(
+                transferBatch = batch.copy(
+                    completedCount = completed,
+                    failedCount = failed,
+                    cancelledCount = canc,
+                    bytesTransferred = transferredSum.coerceAtMost(totalBytesSum.takeIf { it > 0 } ?: transferredSum),
+                    totalBytes = totalBytesSum,
+                    folderTarget = folderTarget,
+                    mimeTypes = allMimes
                 )
             )
         }

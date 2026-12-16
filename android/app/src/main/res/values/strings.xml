@@ -1,12 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- App / System Integration (app_name is injected per flavor via build.gradle.kts resValue) -->
+    <string name="app_name">TailClip</string>
     <string name="share_label">Send to Mac (TailClip)</string>
     <string name="process_text_label">SendToMac</string>
     <string name="tile_label">TailClip</string>
     <string name="pair_first_toast">Pair TailClip with your Mac first</string>
-    <string name="accessibility_service_label">TailClip+ Auto-Copy</string>
-    <string name="accessibility_service_description">Detects when you tap Copy on text in other apps so TailClip can sync your Android clipboard to your paired Mac without reading screen contents.</string>
     <string name="notif_channel_service">TailClip Sync Service</string>
     <string name="notif_channel_transfers">TailClip Transfers</string>
 
@@ -26,9 +24,6 @@
     <string name="row_tailscale_title">Tailscale VPN</string>
     <string name="row_tailscale_active">Active</string>
     <string name="row_tailscale_offline">Offline · Tap to open</string>
-    <string name="row_auto_copy_title">Auto-Copy</string>
-    <string name="row_auto_copy_on">Active · Syncing copied text</string>
-    <string name="row_auto_copy_off">Off · Tap to enable</string>
     <string name="row_send_to_mac_title">SendToMac</string>
     <string name="row_send_to_mac_subtitle">Context menu ready · Select text in any app</string>
 
@@ -81,15 +76,11 @@
     <string name="quick_setup_perm_notifications_done">Notifications ✓</string>
     <string name="quick_setup_perm_battery">Unrestricted Battery</string>
     <string name="quick_setup_perm_battery_done">Battery Unrestricted ✓</string>
-    <string name="quick_setup_perm_app_info">Allow Restricted Settings</string>
-    <string name="quick_setup_perm_accessibility">Enable Auto-Copy</string>
-    <string name="quick_setup_perm_accessibility_done">Auto-Copy Active ✓</string>
     <string name="quick_setup_got_it">Got It</string>
 
-    <!-- Auto-Copy Guidance Dialog -->
-    <string name="autocopy_guide_title">Enable Auto-Copy</string>
-    <string name="autocopy_guide_body">On Android 13–15 sideloaded APKs, Accessibility is protected behind a one-time Restricted Settings toggle:\n\n1. Tap Open App Info → tap ⋮ (top-right) → Allow restricted settings.\n2. Return and tap Open Accessibility → enable TailClip+ Auto-Copy.</string>
-    <string name="autocopy_open_app_info">Open App Info</string>
-    <string name="autocopy_open_accessibility">Open Accessibility</string>
-    <string name="autocopy_close">Close</string>
+    <!-- Disconnect & Forget Mac -->
+    <string name="disconnect_confirm_title">Disconnect &amp; forget %1$s?</string>
+    <string name="disconnect_confirm_body">This stops syncing and removes the saved Mac connection. You will need to scan the QR code or enter details manually to reconnect.</string>
+    <string name="notif_send_to_mac_button">SendToMac</string>
+    <string name="notif_send_to_mac_help">Send your latest copied text over to Mac</string>
 </resources>

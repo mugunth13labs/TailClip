@@ -5,6 +5,7 @@ import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +19,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.service.quicksettings.TileService
 import android.text.TextUtils
 import android.transition.TransitionManager
 import android.util.TypedValue
@@ -91,12 +93,10 @@ class MainActivity : AppCompatActivity() {
         config = TailClipConfig(this)
         setupInsets()
         setupMotionAndScroll()
-        setupEditionRows()
         setupListeners()
         observeState()
 
         refreshTailscaleRow()
-        refreshAutoCopyRow(animate = false)
         setDetailsExpanded(expanded = false, animate = false)
         handleDeepLinkIntent(intent)
     }
@@ -104,7 +104,6 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshTailscaleRow()
-        refreshAutoCopyRow(animate = true)
         refreshQuickSetupSheetPills()
     }
 
@@ -183,16 +182,6 @@ class MainActivity : AppCompatActivity() {
         ).forEach { OneUiMotion.attachSpringPress(it) }
     }
 
-    private fun setupEditionRows() {
-        if (BuildConfig.HAS_AUTO_COPY) {
-            binding.autoCopyRow.visibility = View.VISIBLE
-            binding.sendToMacRow.visibility = View.GONE
-        } else {
-            binding.autoCopyRow.visibility = View.GONE
-            binding.sendToMacRow.visibility = View.VISIBLE
-        }
-    }
-
     private fun setupListeners() {
         binding.quickSetupButton.setOnClickListener {
             showQuickSetupSheet()
@@ -205,16 +194,6 @@ class MainActivity : AppCompatActivity() {
                 openTailscaleApp()
             } else {
                 Toast.makeText(this, "Tailscale VPN is active", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        binding.autoCopyRow.setOnClickListener {
-            if (!BuildConfig.HAS_AUTO_COPY) return@setOnClickListener
-            val enabled = ClipboardAccessibilityService.isEnabledInSettings(this)
-            if (enabled) {
-                openAccessibilitySettings()
-            } else {
-                showAutoCopyGuidanceDialog()
             }
         }
 
@@ -248,10 +227,36 @@ class MainActivity : AppCompatActivity() {
         binding.disconnectButton.setOnClickListener {
             val state = TransferTracker.state.value
             if (!state.isPaired) return@setOnClickListener
-            if (state.serviceRunning) {
-                stopSyncService()
-                DebugEventLog.log("UI", "Disconnected sync service")
-            }
+            val macDisplay = state.macName.ifBlank { state.host.ifBlank { "Mac" } }
+            AlertDialog.Builder(this)
+                .setTitle(getString(R.string.disconnect_confirm_title, macDisplay))
+                .setMessage(R.string.disconnect_confirm_body)
+                .setPositiveButton(R.string.disconnect_sync) { _, _ ->
+                    stopSyncService()
+                    lifecycleScope.launch {
+                        config.clearPairing()
+                        fieldsPopulated = false
+                        currentToken = ""
+                        tokenRevealed = false
+                        userToggledDetails = false
+                        binding.hostInput.setText("")
+                        binding.portInput.setText("")
+                        binding.tokenInput.setText("")
+                        binding.macNameInput.setText("")
+                        updateTokenFieldVisibility()
+                        setDetailsExpanded(expanded = false, animate = true)
+                        runCatching {
+                            TileService.requestListeningState(
+                                this@MainActivity,
+                                ComponentName(this@MainActivity, QuickTileService::class.java)
+                            )
+                        }
+                        DebugEventLog.log("UI", "Disconnected and forgot $macDisplay")
+                        Toast.makeText(this@MainActivity, "Disconnected from $macDisplay", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
         }
 
         binding.scanQrHeroButton.setOnClickListener {
@@ -344,6 +349,9 @@ class MainActivity : AppCompatActivity() {
                             binding.tokenInput.setText(snapshot.token)
                             binding.macNameInput.setText(snapshot.macName)
                         }
+                        if (!snapshot.isPaired) {
+                            fieldsPopulated = false
+                        }
                         updateTokenFieldVisibility()
                     }
                 }
@@ -397,8 +405,8 @@ class MainActivity : AppCompatActivity() {
                 state.paused -> getString(R.string.resume_sync)
                 else -> getString(R.string.pause_sync)
             }
-            binding.disconnectButton.isEnabled = state.serviceRunning
-            binding.disconnectButton.alpha = if (state.serviceRunning) 1f else 0.42f
+            binding.disconnectButton.isEnabled = true
+            binding.disconnectButton.alpha = 1f
         }
 
         // Connection accordion summary & auto-collapse on connect
@@ -452,19 +460,6 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun refreshAutoCopyRow(animate: Boolean) {
-        if (!BuildConfig.HAS_AUTO_COPY) return
-        val enabled = ClipboardAccessibilityService.isEnabledInSettings(this)
-        binding.autoCopySubtitle.text = getString(
-            if (enabled) R.string.row_auto_copy_on else R.string.row_auto_copy_off
-        )
-        OneUiMotion.updateOneUiSwitch(
-            track = binding.autoCopySwitchTrack,
-            thumb = binding.autoCopySwitchThumb,
-            checked = enabled,
-            animate = animate
-        )
-    }
 
     private fun updateTokenFieldVisibility() {
         val hasStoredToken = currentToken.isNotBlank()
@@ -581,14 +576,9 @@ class MainActivity : AppCompatActivity() {
         dialog.setContentView(sheetBinding.root)
         activeSheetBinding = sheetBinding
 
-        sheetBinding.sheetAutoCopyGroup.visibility =
-            if (BuildConfig.HAS_AUTO_COPY) View.VISIBLE else View.GONE
-
         listOf(
             sheetBinding.sheetNotifPill,
             sheetBinding.sheetBatteryPill,
-            sheetBinding.sheetAppInfoPill,
-            sheetBinding.sheetAccessibilityPill,
             sheetBinding.sheetGotItButton
         ).forEach { OneUiMotion.attachSpringPress(it) }
 
@@ -597,12 +587,6 @@ class MainActivity : AppCompatActivity() {
         }
         sheetBinding.sheetBatteryPill.setOnClickListener {
             requestUnrestrictedBattery()
-        }
-        sheetBinding.sheetAppInfoPill.setOnClickListener {
-            openAppInfoSettings()
-        }
-        sheetBinding.sheetAccessibilityPill.setOnClickListener {
-            openAccessibilitySettings()
         }
         sheetBinding.sheetGotItButton.setOnClickListener {
             dialog.dismiss()
@@ -633,29 +617,6 @@ class MainActivity : AppCompatActivity() {
             else R.string.quick_setup_perm_battery
         )
         sheet.sheetBatteryPill.alpha = if (batteryUnrestricted) 0.6f else 1f
-
-        if (BuildConfig.HAS_AUTO_COPY) {
-            val autoCopyOn = ClipboardAccessibilityService.isEnabledInSettings(this)
-            sheet.sheetAccessibilityPill.text = getString(
-                if (autoCopyOn) R.string.quick_setup_perm_accessibility_done
-                else R.string.quick_setup_perm_accessibility
-            )
-            sheet.sheetAccessibilityPill.alpha = if (autoCopyOn) 0.6f else 1f
-        }
-    }
-
-    private fun showAutoCopyGuidanceDialog() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.autocopy_guide_title)
-            .setMessage(R.string.autocopy_guide_body)
-            .setPositiveButton(R.string.autocopy_open_accessibility) { _, _ ->
-                openAccessibilitySettings()
-            }
-            .setNeutralButton(R.string.autocopy_open_app_info) { _, _ ->
-                openAppInfoSettings()
-            }
-            .setNegativeButton(R.string.autocopy_close, null)
-            .show()
     }
 
     private fun updateStatusDotPulse(pulsing: Boolean) {
@@ -855,17 +816,6 @@ class MainActivity : AppCompatActivity() {
             }
     }
 
-    private fun openAccessibilitySettings() {
-        runCatching {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }.onFailure {
-            Toast.makeText(
-                this,
-                "Open Android Settings > Accessibility > ${getString(R.string.accessibility_service_label)}",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
 
     private fun dpToPx(dp: Float): Int {
         return TypedValue.applyDimension(

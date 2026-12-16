@@ -17,20 +17,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    flavorDimensions += "edition"
-    productFlavors {
-        create("standard") {
-            dimension = "edition"
-            buildConfigField("boolean", "HAS_AUTO_COPY", "false")
-            resValue("string", "app_name", "TailClip")
-        }
-        create("full") {
-            dimension = "edition"
-            applicationIdSuffix = ".full"
-            buildConfigField("boolean", "HAS_AUTO_COPY", "true")
-            resValue("string", "app_name", "TailClip+")
-        }
-    }
 
     signingConfigs {
         getByName("debug") {

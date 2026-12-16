@@ -299,7 +299,9 @@ class SyncClient(
             id = offer.id,
             direction = TransferDirection.DOWNLOAD,
             filename = offer.filename,
-            totalBytes = offer.size
+            totalBytes = offer.size,
+            mime = offer.mime,
+            trackInBatch = true
         )
         TransferTracker.registerCancellable(offer.id) {
             call.cancel()
@@ -390,7 +392,13 @@ class SyncClient(
                 val bytes = clip.text.toByteArray(Charsets.UTF_8)
                 val totalBytes = bytes.size.toLong()
                 val label = "Clipboard text"
-                TransferTracker.startTransfer(transferId, TransferDirection.UPLOAD, label, totalBytes)
+                TransferTracker.startTransfer(
+                    transferId,
+                    TransferDirection.UPLOAD,
+                    label,
+                    totalBytes,
+                    trackInBatch = false
+                )
                 val body = CountingStreamRequestBody(
                     mediaType = "text/plain; charset=utf-8".toMediaTypeOrNull(),
                     exactLength = totalBytes,
@@ -432,7 +440,14 @@ class SyncClient(
                         streamOpener = { FileInputStream(tmp) }
                     }
 
-                    TransferTracker.startTransfer(transferId, TransferDirection.UPLOAD, displayName, exactSize)
+                    TransferTracker.startTransfer(
+                        transferId,
+                        TransferDirection.UPLOAD,
+                        displayName,
+                        exactSize,
+                        mime = resolved.mime,
+                        trackInBatch = true
+                    )
                     val body = CountingStreamRequestBody(
                         mediaType = resolved.mime.toMediaTypeOrNull(),
                         exactLength = exactSize,

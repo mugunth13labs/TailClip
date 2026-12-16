@@ -235,51 +235,6 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Full-flavor Auto-Copy permission pills -->
-    <LinearLayout
-        android:id="@+id/sheetAutoCopyGroup"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:orientation="horizontal"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/sheetAppInfoPill"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_marginEnd="5dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_pill_secondary"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:singleLine="true"
-            android:text="@string/quick_setup_perm_app_info"
-            android:textColor="@color/btn_sec_text"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/sheetAccessibilityPill"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="5dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_pill_secondary"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:singleLine="true"
-            android:text="@string/quick_setup_perm_accessibility"
-            android:textColor="@color/btn_sec_text"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
 
     <!-- Primary Got It Pill -->
     <TextView

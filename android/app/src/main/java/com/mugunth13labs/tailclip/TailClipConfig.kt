@@ -107,6 +107,7 @@ class TailClipConfig(private val context: Context) {
             prefs.remove(KEY_MAC_NAME)
             prefs.remove(KEY_TOKEN_ENC)
             prefs.remove(KEY_TOKEN_IV)
+            prefs.remove(KEY_PAUSED)
         }
     }
 

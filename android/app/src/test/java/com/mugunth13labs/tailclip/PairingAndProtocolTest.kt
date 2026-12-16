@@ -211,4 +211,67 @@ class PairingAndProtocolTest {
         assertEquals("012345••••••bcdef", TailClipConfig.maskToken(validTokenLower))
         assertEquals("012345••••••bcdef", TailClipConfig.maskToken("  $validTokenLower  "))
     }
+
+    @Test
+    fun transferTracker_multiFileDownloadBatchAggregation() {
+        TransferTracker.clearTransferBatch()
+        assertNull(TransferTracker.state.value.transferBatch)
+
+        TransferTracker.startTransfer("f1", TransferDirection.DOWNLOAD, "image1.png", 100L, "image/png", trackInBatch = true)
+        assertNotNull(TransferTracker.state.value.transferBatch)
+        assertEquals(1, TransferTracker.state.value.transferBatch?.totalCount)
+        assertEquals(SavedFolderTarget.PICTURES, TransferTracker.state.value.transferBatch?.folderTarget)
+
+        TransferTracker.updateProgress("f1", 50L, 100L)
+        assertEquals(50, TransferTracker.state.value.transferBatch?.percent)
+
+        TransferTracker.finishTransfer("f1", TransferDirection.DOWNLOAD, "image1.png", true, "Saved")
+        assertEquals(1, TransferTracker.state.value.transferBatch?.completedCount)
+        assertTrue(TransferTracker.state.value.transferBatch?.isActive == false)
+
+        TransferTracker.clearTransferBatch()
+        assertNull(TransferTracker.state.value.transferBatch)
+    }
+
+    @Test
+    fun transferTracker_folderTargetLogic() {
+        TransferTracker.clearTransferBatch()
+        // All images -> PICTURES
+        TransferTracker.startTransfer("img1", TransferDirection.DOWNLOAD, "a.jpg", 100L, "image/jpeg", trackInBatch = true)
+        TransferTracker.startTransfer("img2", TransferDirection.DOWNLOAD, "b.png", 100L, "image/png", trackInBatch = true)
+        assertEquals(SavedFolderTarget.PICTURES, TransferTracker.state.value.transferBatch?.folderTarget)
+        TransferTracker.finishTransfer("img1", TransferDirection.DOWNLOAD, "a.jpg", true, "Saved")
+        TransferTracker.finishTransfer("img2", TransferDirection.DOWNLOAD, "b.png", true, "Saved")
+        TransferTracker.clearTransferBatch()
+
+        // Mixed (image + file) -> DOWNLOADS
+        TransferTracker.startTransfer("img1", TransferDirection.DOWNLOAD, "a.jpg", 100L, "image/jpeg", trackInBatch = true)
+        TransferTracker.startTransfer("file1", TransferDirection.DOWNLOAD, "doc.pdf", 100L, "application/pdf", trackInBatch = true)
+        assertEquals(SavedFolderTarget.DOWNLOADS, TransferTracker.state.value.transferBatch?.folderTarget)
+        TransferTracker.clearTransferBatch()
+    }
+
+    @Test
+    fun transferTracker_trackInBatchFalseDoesNotCreateOrOverwriteBatch() {
+        TransferTracker.clearTransferBatch()
+        assertNull(TransferTracker.state.value.transferBatch)
+
+        // text upload with trackInBatch = false
+        TransferTracker.startTransfer("txt1", TransferDirection.UPLOAD, "Clipboard text", 10L, "text/plain", trackInBatch = false)
+        assertNull(TransferTracker.state.value.transferBatch)
+        assertNotNull(TransferTracker.state.value.activeTransfer)
+
+        TransferTracker.finishTransfer("txt1", TransferDirection.UPLOAD, "Clipboard text", true, "Sent")
+        assertNull(TransferTracker.state.value.transferBatch)
+    }
+
+    @Test
+    fun transferTracker_clearTransferBatchClearsBatch() {
+        TransferTracker.clearTransferBatch()
+        TransferTracker.startTransfer("f1", TransferDirection.DOWNLOAD, "file.zip", 1000L, "application/zip", trackInBatch = true)
+        assertNotNull(TransferTracker.state.value.transferBatch)
+
+        TransferTracker.clearTransferBatch()
+        assertNull(TransferTracker.state.value.transferBatch)
+    }
 }

@@ -97,7 +97,6 @@ class MediaSaver(private val context: Context) {
             saveFileLegacy(cleanName, resolvedMime, totalBytes, inputStream, onProgress, isCancelled)
         }
 
-        postFileSavedNotification(saved, resolvedMime)
         saved
     }
 
