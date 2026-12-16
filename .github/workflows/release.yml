@@ -2,19 +2,25 @@ name: Release Assets
 
 on:
   release:
-    types: [published, prereleased]
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
         description: 'Release tag to attach assets to (e.g. v2.0.0-dev.1)'
         required: true
         type: string
+      plugin_only:
+        description: 'Build and upload only the file-explorer plugin and registry'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
 
 jobs:
   android-apk:
+    if: ${{ !inputs.plugin_only }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -60,6 +66,7 @@ jobs:
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/tailclip-release.apk" --clobber
 
   macos-dmg:
+    if: ${{ !inputs.plugin_only }}
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -82,7 +89,7 @@ jobs:
           gh release upload "$RELEASE_TAG" build/TailClip.dmg --clobber
 
   plugin-file-explorer:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
