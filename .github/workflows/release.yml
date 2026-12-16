@@ -1,0 +1,77 @@
+name: Release Assets
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach assets to (e.g. v1.2)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          TAILCLIP_KEYSTORE_BASE64: ${{ secrets.TAILCLIP_KEYSTORE_BASE64 }}
+          TAILCLIP_KEYSTORE_PASSWORD: ${{ secrets.TAILCLIP_KEYSTORE_PASSWORD }}
+          TAILCLIP_KEY_ALIAS: ${{ secrets.TAILCLIP_KEY_ALIAS }}
+          TAILCLIP_KEY_PASSWORD: ${{ secrets.TAILCLIP_KEY_PASSWORD }}
+        run: |
+          if [ -n "${TAILCLIP_KEYSTORE_BASE64:-}" ]; then
+            if [ -z "${TAILCLIP_KEYSTORE_PASSWORD:-}" ] || [ -z "${TAILCLIP_KEY_ALIAS:-}" ]; then
+              echo "::error::TAILCLIP_KEYSTORE_PASSWORD and TAILCLIP_KEY_ALIAS must be set when TAILCLIP_KEYSTORE_BASE64 is provided."
+              exit 1
+            fi
+            export TAILCLIP_KEY_PASSWORD="${TAILCLIP_KEY_PASSWORD:-$TAILCLIP_KEYSTORE_PASSWORD}"
+            trap 'rm -f "$RUNNER_TEMP/tailclip-release.p12"' EXIT
+            printf '%s' "$TAILCLIP_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$RUNNER_TEMP/tailclip-release.p12"
+            export TAILCLIP_KEYSTORE_PATH="$RUNNER_TEMP/tailclip-release.p12"
+          fi
+          gradle testDebugUnitTest assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/tailclip-release.apk"
+
+      - name: Upload tailclip-release.apk to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/tailclip-release.apk" --clobber
+
+  macos-dmg:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build TailClip.dmg
+        run: |
+          ./scripts/build-dmg.sh
+
+      - name: Upload TailClip.dmg to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" build/TailClip.dmg --clobber
