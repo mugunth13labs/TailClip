@@ -494,6 +494,18 @@
                     android:textColor="@color/btn_sec_text"
                     android:textSize="14sp"
                     android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/fsCustomFolderHintText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="18dp"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginEnd="18dp"
+                    android:gravity="center"
+                    android:text="@string/fs_custom_folder_hint"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <!-- Section 4: CONNECTION & PAIRING ACCORDION -->

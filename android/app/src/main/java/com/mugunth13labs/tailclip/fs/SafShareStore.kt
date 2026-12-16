@@ -57,6 +57,8 @@ interface ShareBackend {
     fun mkdir(shareId: String, segments: List<String>)
     fun delete(shareId: String, segments: List<String>)
     fun rename(shareId: String, fromSegments: List<String>, toSegments: List<String>)
+    fun invalidateShareCache(shareId: String) {}
+    fun clearCache() {}
 }
 
 class SafShareStore(
@@ -66,6 +68,7 @@ class SafShareStore(
 ) {
     private data class CachedListing(
         val entries: List<FsEntry>,
+        val entriesByName: Map<String, FsEntry>,
         val expiresAtMs: Long
     )
 
@@ -83,13 +86,28 @@ class SafShareStore(
             return cached.entries
         }
         val entries = backend.list(share.id, segments)
-        listCache[cacheKey] = CachedListing(entries, now + cacheTtlMs)
+        val entriesByName = HashMap<String, FsEntry>(entries.size)
+        for (entry in entries) {
+            entriesByName[entry.name] = entry
+        }
+        listCache[cacheKey] = CachedListing(entries, entriesByName, now + cacheTtlMs)
         return entries
     }
 
     fun stat(shareId: String, rawPath: String?): FsEntry {
         val share = requireActiveShare(shareId)
         val segments = normalizePath(rawPath)
+        if (segments.isNotEmpty()) {
+            val parentSegments = segments.dropLast(1)
+            val targetName = segments.last()
+            val parentCacheKey = "${share.id}:${parentSegments.joinToString("/")}"
+            val now = clockMs()
+            val cachedParent = listCache[parentCacheKey]
+            if (cachedParent != null && now < cachedParent.expiresAtMs) {
+                return cachedParent.entriesByName[targetName]
+                    ?: throw FsException(404, "not_found", "Path not found: $targetName")
+            }
+        }
         return backend.stat(share.id, segments)
     }
 
@@ -169,10 +187,12 @@ class SafShareStore(
                 listCache.remove(key)
             }
         }
+        backend.invalidateShareCache(shareId)
     }
 
     fun clearCache() {
         listCache.clear()
+        backend.clearCache()
     }
 
     private fun requireActiveShare(shareId: String): ShareEntry {
@@ -194,7 +214,7 @@ class SafShareStore(
     }
 
     companion object {
-        const val DEFAULT_CACHE_TTL_MS = 2_500L
+        const val DEFAULT_CACHE_TTL_MS = 15_000L
 
         /**
          * Normalizes and jails a relative POSIX path inside a share.
@@ -508,6 +528,8 @@ class SafShareBackend(
 ) : ShareBackend {
 
     private val resolver = context.applicationContext.contentResolver
+    private val dirCacheTtlMs: Long = DIR_NODE_CACHE_TTL_MS
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 
     private data class DocNode(
         val docId: String,
@@ -518,17 +540,46 @@ class SafShareBackend(
         val mtimeMs: Long
     )
 
+    private data class CachedDirNodes(
+        val nodesByName: Map<String, DocNode>,
+        val expiresAtMs: Long
+    )
+
+    private data class CachedRootNode(
+        val node: DocNode,
+        val expiresAtMs: Long
+    )
+
+    private val dirNodeCache = ConcurrentHashMap<String, CachedDirNodes>()
+    private val rootNodeCache = ConcurrentHashMap<String, CachedRootNode>()
+
     override fun listShares(): List<ShareEntry> = sharesProvider()
 
     override fun getShare(shareId: String): ShareEntry? =
         sharesProvider().firstOrNull { it.id == shareId }
+
+    override fun invalidateShareCache(shareId: String) {
+        val prefix = "$shareId:"
+        for (key in dirNodeCache.keys) {
+            if (key.startsWith(prefix)) {
+                dirNodeCache.remove(key)
+            }
+        }
+        rootNodeCache.remove(shareId)
+    }
+
+    override fun clearCache() {
+        dirNodeCache.clear()
+        rootNodeCache.clear()
+    }
 
     override fun list(shareId: String, segments: List<String>): List<FsEntry> {
         val (treeUri, node) = resolveNode(shareId, segments)
         if (!node.isDir) {
             throw FsException(400, "not_directory", "Path is not a directory")
         }
-        return queryChildren(treeUri, node.docId)
+        return getDirChildrenMap(shareId, segments, treeUri, node.docId)
+            .values
             .sortedBy { it.name }
             .map { child ->
                 FsEntry(
@@ -646,59 +697,63 @@ class SafShareBackend(
             throw FsException(400, "not_directory", "Parent path is not a directory")
         }
 
-        val existing = findChild(treeUri, parentNode.docId, targetName)
+        val existing = getDirChildrenMap(shareId, parentSegments, treeUri, parentNode.docId)[targetName]
         if (existing != null && existing.isDir) {
             throw FsException(400, "is_directory", "Cannot write to a directory")
         }
 
-        val docUri = if (existing != null) {
-            DocumentsContract.buildDocumentUriUsingTree(treeUri, existing.docId)
-        } else {
-            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentNode.docId)
-            val mime = SafShareStore.guessMimeType(targetName)
-            DocumentsContract.createDocument(resolver, parentDocUri, mime, targetName)
-                ?: throw FsException(500, "io_error", "Failed to create document: $targetName")
-        }
-
-        val buffer = ByteArray(65_536)
-        if (offset == null) {
-            val out = resolver.openOutputStream(docUri, "wt")
-                ?: resolver.openOutputStream(docUri, "w")
-                ?: throw FsException(500, "io_error", "Unable to open document for writing")
-            out.use { stream ->
-                var remaining = contentLength
-                while (remaining > 0L) {
-                    val toRead = remaining.coerceAtMost(buffer.size.toLong()).toInt()
-                    val read = input.read(buffer, 0, toRead)
-                    if (read <= 0) throw IOException("Unexpected EOF while reading request body")
-                    stream.write(buffer, 0, read)
-                    remaining -= read
-                }
-                stream.flush()
+        try {
+            val docUri = if (existing != null) {
+                DocumentsContract.buildDocumentUriUsingTree(treeUri, existing.docId)
+            } else {
+                val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentNode.docId)
+                val mime = SafShareStore.guessMimeType(targetName)
+                DocumentsContract.createDocument(resolver, parentDocUri, mime, targetName)
+                    ?: throw FsException(500, "io_error", "Failed to create document: $targetName")
             }
-            return queryDocumentSize(docUri) ?: contentLength
-        }
 
-        val pfd = resolver.openFileDescriptor(docUri, "rw")
-            ?: throw FsException(500, "io_error", "Provider does not support random-access write")
-        pfd.use { fd ->
-            FileOutputStream(fd.fileDescriptor).use { fos ->
-                val channel = fos.channel
-                channel.position(offset)
-                var remaining = contentLength
-                while (remaining > 0L) {
-                    val toRead = remaining.coerceAtMost(buffer.size.toLong()).toInt()
-                    val read = input.read(buffer, 0, toRead)
-                    if (read <= 0) throw IOException("Unexpected EOF while reading request body")
-                    fos.write(buffer, 0, read)
-                    remaining -= read
+            val buffer = ByteArray(65_536)
+            if (offset == null) {
+                val out = resolver.openOutputStream(docUri, "wt")
+                    ?: resolver.openOutputStream(docUri, "w")
+                    ?: throw FsException(500, "io_error", "Unable to open document for writing")
+                out.use { stream ->
+                    var remaining = contentLength
+                    while (remaining > 0L) {
+                        val toRead = remaining.coerceAtMost(buffer.size.toLong()).toInt()
+                        val read = input.read(buffer, 0, toRead)
+                        if (read <= 0) throw IOException("Unexpected EOF while reading request body")
+                        stream.write(buffer, 0, read)
+                        remaining -= read
+                    }
+                    stream.flush()
                 }
-                if (truncate) {
-                    channel.truncate(offset + contentLength)
-                }
-                fos.flush()
-                return channel.size()
+                return queryDocumentSize(docUri) ?: contentLength
             }
+
+            val pfd = resolver.openFileDescriptor(docUri, "rw")
+                ?: throw FsException(500, "io_error", "Provider does not support random-access write")
+            pfd.use { fd ->
+                FileOutputStream(fd.fileDescriptor).use { fos ->
+                    val channel = fos.channel
+                    channel.position(offset)
+                    var remaining = contentLength
+                    while (remaining > 0L) {
+                        val toRead = remaining.coerceAtMost(buffer.size.toLong()).toInt()
+                        val read = input.read(buffer, 0, toRead)
+                        if (read <= 0) throw IOException("Unexpected EOF while reading request body")
+                        fos.write(buffer, 0, read)
+                        remaining -= read
+                    }
+                    if (truncate) {
+                        channel.truncate(offset + contentLength)
+                    }
+                    fos.flush()
+                    return channel.size()
+                }
+            }
+        } finally {
+            invalidateShareCache(shareId)
         }
     }
 
@@ -709,18 +764,22 @@ class SafShareBackend(
         if (!parentNode.isDir) {
             throw FsException(400, "not_directory", "Parent path is not a directory")
         }
-        val existing = findChild(treeUri, parentNode.docId, dirName)
+        val existing = getDirChildrenMap(shareId, parentSegments, treeUri, parentNode.docId)[dirName]
         if (existing != null) {
             if (existing.isDir) return
             throw FsException(409, "already_exists", "A file already exists at path")
         }
         val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentNode.docId)
-        DocumentsContract.createDocument(
-            resolver,
-            parentDocUri,
-            DocumentsContract.Document.MIME_TYPE_DIR,
-            dirName
-        ) ?: throw FsException(500, "io_error", "Failed to create directory: $dirName")
+        try {
+            DocumentsContract.createDocument(
+                resolver,
+                parentDocUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                dirName
+            ) ?: throw FsException(500, "io_error", "Failed to create directory: $dirName")
+        } finally {
+            invalidateShareCache(shareId)
+        }
     }
 
     override fun delete(shareId: String, segments: List<String>) {
@@ -729,9 +788,13 @@ class SafShareBackend(
             throw FsException(409, "not_empty", "Directory is not empty")
         }
         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, targetNode.docId)
-        val deleted = DocumentsContract.deleteDocument(resolver, docUri)
-        if (!deleted) {
-            throw FsException(500, "io_error", "Failed to delete document")
+        try {
+            val deleted = DocumentsContract.deleteDocument(resolver, docUri)
+            if (!deleted) {
+                throw FsException(500, "io_error", "Failed to delete document")
+            }
+        } finally {
+            invalidateShareCache(shareId)
         }
     }
 
@@ -749,19 +812,23 @@ class SafShareBackend(
         }
 
         val fromDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, fromNode.docId)
-        if (fromParentNode.docId == toParentNode.docId) {
-            if (fromName == toName) return
-            DocumentsContract.renameDocument(resolver, fromDocUri, toName)
-                ?: throw FsException(500, "io_error", "Failed to rename document")
-        } else {
-            val fromParentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, fromParentNode.docId)
-            val toParentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, toParentNode.docId)
-            val movedUri = DocumentsContract.moveDocument(resolver, fromDocUri, fromParentUri, toParentUri)
-                ?: throw FsException(500, "io_error", "Failed to move document")
-            if (fromName != toName) {
-                DocumentsContract.renameDocument(resolver, movedUri, toName)
-                    ?: throw FsException(500, "io_error", "Failed to rename moved document")
+        try {
+            if (fromParentNode.docId == toParentNode.docId) {
+                if (fromName == toName) return
+                DocumentsContract.renameDocument(resolver, fromDocUri, toName)
+                    ?: throw FsException(500, "io_error", "Failed to rename document")
+            } else {
+                val fromParentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, fromParentNode.docId)
+                val toParentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, toParentNode.docId)
+                val movedUri = DocumentsContract.moveDocument(resolver, fromDocUri, fromParentUri, toParentUri)
+                    ?: throw FsException(500, "io_error", "Failed to move document")
+                if (fromName != toName) {
+                    DocumentsContract.renameDocument(resolver, movedUri, toName)
+                        ?: throw FsException(500, "io_error", "Failed to rename moved document")
+                }
             }
+        } finally {
+            invalidateShareCache(shareId)
         }
     }
 
@@ -769,7 +836,27 @@ class SafShareBackend(
         val share = getShare(shareId) ?: throw FsException(404, "not_found", "Share not found")
         val treeUri = Uri.parse(share.treeUri)
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        var current = querySingleDocument(treeUri, rootDocId)
+        var current = resolveRootNode(share, treeUri, rootDocId)
+        for (i in segments.indices) {
+            if (!current.isDir) {
+                throw FsException(404, "not_found", "Path segment parent is not a directory")
+            }
+            val segment = segments[i]
+            val dirSegments = if (i == 0) emptyList() else segments.subList(0, i)
+            val childrenMap = getDirChildrenMap(shareId, dirSegments, treeUri, current.docId)
+            current = childrenMap[segment]
+                ?: throw FsException(404, "not_found", "Path not found: $segment")
+        }
+        return treeUri to current
+    }
+
+    private fun resolveRootNode(share: ShareEntry, treeUri: Uri, rootDocId: String): DocNode {
+        val now = clockMs()
+        val cached = rootNodeCache[share.id]
+        if (cached != null && now < cached.expiresAtMs && cached.node.docId == rootDocId) {
+            return cached.node
+        }
+        val root = querySingleDocument(treeUri, rootDocId)
             ?: DocNode(
                 docId = rootDocId,
                 name = share.name,
@@ -778,19 +865,33 @@ class SafShareBackend(
                 size = 0L,
                 mtimeMs = 0L
             )
-        for (segment in segments) {
-            if (!current.isDir) {
-                throw FsException(404, "not_found", "Path segment parent is not a directory")
-            }
-            current = findChild(treeUri, current.docId, segment)
-                ?: throw FsException(404, "not_found", "Path not found: $segment")
-        }
-        return treeUri to current
+        rootNodeCache[share.id] = CachedRootNode(root, now + dirCacheTtlMs)
+        return root
     }
 
-    private fun findChild(treeUri: Uri, parentDocId: String, name: String): DocNode? {
-        return queryChildren(treeUri, parentDocId).firstOrNull { it.name == name }
+    private fun getDirChildrenMap(
+        shareId: String,
+        dirSegments: List<String>,
+        treeUri: Uri,
+        parentDocId: String
+    ): Map<String, DocNode> {
+        val key = dirCacheKey(shareId, dirSegments)
+        val now = clockMs()
+        val cached = dirNodeCache[key]
+        if (cached != null && now < cached.expiresAtMs) {
+            return cached.nodesByName
+        }
+        val children = queryChildren(treeUri, parentDocId)
+        val map = HashMap<String, DocNode>(children.size)
+        for (child in children) {
+            map[child.name] = child
+        }
+        dirNodeCache[key] = CachedDirNodes(map, now + dirCacheTtlMs)
+        return map
     }
+
+    private fun dirCacheKey(shareId: String, dirSegments: List<String>): String =
+        "$shareId:${dirSegments.joinToString("/")}"
 
     private fun querySingleDocument(treeUri: Uri, docId: String): DocNode? {
         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
@@ -868,6 +969,8 @@ class SafShareBackend(
     }
 
     companion object {
+        const val DIR_NODE_CACHE_TTL_MS = 15_000L
+
         private val PROJECTION = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,

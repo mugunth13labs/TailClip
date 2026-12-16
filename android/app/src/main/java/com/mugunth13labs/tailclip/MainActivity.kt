@@ -290,7 +290,7 @@ class MainActivity : AppCompatActivity() {
                     val current = config.current()
                     val nextPaused = !current.paused
                     config.setPaused(nextPaused)
-                    DebugEventLog.log("UI", if (nextPaused) "Sync paused" else "Sync resumed")
+                    DebugEventLog.log("UI", if (nextPaused) "TailClip paused" else "TailClip resumed")
                 }
             }
         }
@@ -466,7 +466,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.heroStatusSubtitle.text = when (state.connectionState) {
             ConnectionState.CONNECTED -> "Connected to $macDisplay"
-            ConnectionState.PAUSED -> "Sync paused · $macDisplay"
+            ConnectionState.PAUSED -> "TailClip paused · $macDisplay"
             ConnectionState.CONNECTING -> "Connecting to $macDisplay…"
             ConnectionState.DISCONNECTED -> if (state.isPaired) "Disconnected · $macDisplay" else getString(R.string.status_not_paired)
             ConnectionState.NOT_PAIRED -> getString(R.string.status_not_paired)
@@ -831,7 +831,7 @@ class MainActivity : AppCompatActivity() {
                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
                     Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
             )
-            if (preset != null) {
+            if (preset != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val initialUri = DocumentsContract.buildDocumentUri(
                     "com.android.externalstorage.documents",
                     "primary:${preset.initialSubpath}"

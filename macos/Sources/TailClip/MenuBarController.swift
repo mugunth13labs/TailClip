@@ -28,6 +28,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.items.map(\.title)
     }
 
+    var menuItems: [NSMenuItem] {
+        menu.items
+    }
+
     var onTogglePause: (() -> Void)?
     var onShowPairingQR: (() -> Void)?
     var onMenuWillOpen: (() -> Void)?
@@ -221,12 +225,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 let isMounted = mountState?.mounted == true
                 if isMounted || (client.supportsFileExplorer && fsPluginRunning) {
                     let browseItem = NSMenuItem(
-                        title: "      Browse in Finder",
-                        action: #selector(browseDeviceClicked(_:)),
+                        title: isPaused ? "      Browse in Finder (Paused)" : "      Browse in Finder",
+                        action: isPaused ? nil : #selector(browseDeviceClicked(_:)),
                         keyEquivalent: ""
                     )
-                    browseItem.target = self
-                    browseItem.representedObject = client.id
+                    if !isPaused {
+                        browseItem.target = self
+                        browseItem.representedObject = client.id
+                    }
+                    browseItem.isEnabled = !isPaused
                     menu.addItem(browseItem)
 
                     if isMounted {
@@ -245,7 +252,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let pauseTitle = isPaused ? "Resume Sync" : "Pause Sync"
+        let pauseTitle = isPaused ? "Resume TailClip" : "Pause TailClip"
         let pauseItem = NSMenuItem(title: pauseTitle, action: #selector(togglePauseClicked), keyEquivalent: "p")
         pauseItem.target = self
         menu.addItem(pauseItem)

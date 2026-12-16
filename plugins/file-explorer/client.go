@@ -24,10 +24,10 @@ import (
 const (
 	DefaultMetaTimeout         = 5 * time.Second
 	DefaultIOTimeout           = 15 * time.Second
-	DefaultMetaCacheTTL        = 2500 * time.Millisecond
-	DefaultMetaCacheMaxEntries = 512
-	DefaultBlockSize           = 64 * 1024 // 64 KB
-	DefaultBlockCacheMaxBlocks = 256       // 16 MB max RAM per device
+	DefaultMetaCacheTTL        = 15 * time.Second
+	DefaultMetaCacheMaxEntries = 50_000
+	DefaultBlockSize           = 512 * 1024 // 512 KB
+	DefaultBlockCacheMaxBlocks = 128        // 64 MB max RAM per device
 )
 
 // Share represents an advertised Android FileExplorerServer share root.
@@ -115,7 +115,7 @@ type ClientConfig struct {
 }
 
 // Client talks to Android's FileExplorerServer over Tailscale HTTP/1.1 with
-// Bearer authentication, LRU metadata caching, and 64 KB block read caching.
+// Bearer authentication, LRU metadata caching, and 512 KB block read caching.
 type Client struct {
 	baseURL       string
 	tokenProvider TokenProvider
@@ -127,6 +127,10 @@ type Client struct {
 	listCache  *ttlLRU[string, []Entry]
 	statCache  *ttlLRU[string, Entry]
 	blockCache *blockLRU
+
+	listSF  sfGroup[string, []Entry]
+	statSF  sfGroup[string, Entry]
+	blockSF sfGroup[blockKey, []byte]
 
 	// Observability counters (used in tests and diagnostics).
 	BlockCacheHits   atomic.Int64
@@ -168,8 +172,9 @@ func NewClient(cfg ClientConfig) *Client {
 				Timeout:   3 * time.Second,
 				KeepAlive: 30 * time.Second,
 			}).DialContext,
-			MaxIdleConns:          32,
-			MaxIdleConnsPerHost:   16,
+			MaxIdleConns:          64,
+			MaxIdleConnsPerHost:   32,
+			MaxConnsPerHost:       32,
 			IdleConnTimeout:       60 * time.Second,
 			ResponseHeaderTimeout: ioTimeout,
 			ExpectContinueTimeout: 1 * time.Second,
@@ -334,7 +339,8 @@ func (c *Client) Shares(ctx context.Context) ([]Share, error) {
 	return payload.Shares, nil
 }
 
-// List fetches GET /fs/list?share=<id>&path=<rel> with LRU TTL caching.
+// List fetches GET /fs/list?share=<id>&path=<rel> with LRU TTL caching and
+// singleflight deduplication for concurrent requests.
 func (c *Client) List(ctx context.Context, shareID, relPath string) ([]Entry, error) {
 	relPath = normalizeRelPath(relPath)
 	key := metaKey(shareID, relPath)
@@ -344,43 +350,57 @@ func (c *Client) List(ctx context.Context, shareID, relPath string) ([]Entry, er
 		return out, nil
 	}
 
-	q := url.Values{}
-	q.Set("share", shareID)
-	q.Set("path", relPath)
-	resp, err := c.doRequest(ctx, c.metaTimeout, http.MethodGet, "/fs/list", q, nil, -1, nil)
+	entries, err := c.listSF.Do(key, func() ([]Entry, error) {
+		if cached, ok := c.listCache.get(key); ok {
+			return cached, nil
+		}
+
+		q := url.Values{}
+		q.Set("share", shareID)
+		q.Set("path", relPath)
+		resp, err := c.doRequest(context.WithoutCancel(ctx), c.metaTimeout, http.MethodGet, "/fs/list", q, nil, -1, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			return nil, mapHTTPError(resp.StatusCode, b)
+		}
+
+		var payload struct {
+			Entries []Entry `json:"entries"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+			return nil, fmt.Errorf("decode /fs/list: %w", err)
+		}
+
+		stored := make([]Entry, len(payload.Entries))
+		copy(stored, payload.Entries)
+		c.listCache.put(key, stored)
+
+		// Populate child stat cache entries so Finder's subsequent getattr calls hit cache.
+		for _, e := range payload.Entries {
+			childRel := e.Name
+			if relPath != "" {
+				childRel = relPath + "/" + e.Name
+			}
+			c.statCache.put(metaKey(shareID, childRel), e)
+		}
+
+		return stored, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, mapHTTPError(resp.StatusCode, b)
-	}
 
-	var payload struct {
-		Entries []Entry `json:"entries"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return nil, fmt.Errorf("decode /fs/list: %w", err)
-	}
-
-	stored := make([]Entry, len(payload.Entries))
-	copy(stored, payload.Entries)
-	c.listCache.put(key, stored)
-
-	// Populate child stat cache entries so Finder's subsequent getattr calls hit cache.
-	for _, e := range payload.Entries {
-		childRel := e.Name
-		if relPath != "" {
-			childRel = relPath + "/" + e.Name
-		}
-		c.statCache.put(metaKey(shareID, childRel), e)
-	}
-
-	return payload.Entries, nil
+	out := make([]Entry, len(entries))
+	copy(out, entries)
+	return out, nil
 }
 
-// Stat fetches GET /fs/stat?share=<id>&path=<rel> with LRU TTL caching.
+// Stat fetches GET /fs/stat?share=<id>&path=<rel> with LRU TTL caching and
+// singleflight deduplication for concurrent requests.
 func (c *Client) Stat(ctx context.Context, shareID, relPath string) (Entry, error) {
 	relPath = normalizeRelPath(relPath)
 	key := metaKey(shareID, relPath)
@@ -388,29 +408,35 @@ func (c *Client) Stat(ctx context.Context, shareID, relPath string) (Entry, erro
 		return cached, nil
 	}
 
-	q := url.Values{}
-	q.Set("share", shareID)
-	q.Set("path", relPath)
-	resp, err := c.doRequest(ctx, c.metaTimeout, http.MethodGet, "/fs/stat", q, nil, -1, nil)
-	if err != nil {
-		return Entry{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return Entry{}, mapHTTPError(resp.StatusCode, b)
-	}
+	return c.statSF.Do(key, func() (Entry, error) {
+		if cached, ok := c.statCache.get(key); ok {
+			return cached, nil
+		}
 
-	var entry Entry
-	if err := json.NewDecoder(resp.Body).Decode(&entry); err != nil {
-		return Entry{}, fmt.Errorf("decode /fs/stat: %w", err)
-	}
-	c.statCache.put(key, entry)
-	return entry, nil
+		q := url.Values{}
+		q.Set("share", shareID)
+		q.Set("path", relPath)
+		resp, err := c.doRequest(context.WithoutCancel(ctx), c.metaTimeout, http.MethodGet, "/fs/stat", q, nil, -1, nil)
+		if err != nil {
+			return Entry{}, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			return Entry{}, mapHTTPError(resp.StatusCode, b)
+		}
+
+		var entry Entry
+		if err := json.NewDecoder(resp.Body).Decode(&entry); err != nil {
+			return Entry{}, fmt.Errorf("decode /fs/stat: %w", err)
+		}
+		c.statCache.put(key, entry)
+		return entry, nil
+	})
 }
 
 // ReadAt streams bytes from GET /fs/read using HTTP Range requests backed by a
-// 64 KB block LRU cache. If fileSize >= 0, reads past fileSize return io.EOF.
+// 512 KB block LRU cache. If fileSize >= 0, reads past fileSize return io.EOF.
 func (c *Client) ReadAt(ctx context.Context, shareID, relPath string, p []byte, off int64, fileSize int64) (int, error) {
 	if off < 0 {
 		return 0, syscall.EINVAL
@@ -477,58 +503,65 @@ func (c *Client) getBlock(ctx context.Context, shareID, relPath string, blockIdx
 		c.BlockCacheHits.Add(1)
 		return data, nil
 	}
-	c.BlockCacheMisses.Add(1)
 
-	bs := int64(c.blockSize)
-	start := blockIdx * bs
-	end := start + bs - 1
-	if fileSize > 0 && end >= fileSize {
-		end = fileSize - 1
-	}
-	if fileSize > 0 && start >= fileSize {
-		return nil, io.EOF
-	}
+	return c.blockSF.Do(bk, func() ([]byte, error) {
+		if data, ok := c.blockCache.get(bk); ok {
+			c.BlockCacheHits.Add(1)
+			return data, nil
+		}
+		c.BlockCacheMisses.Add(1)
 
-	q := url.Values{}
-	q.Set("share", shareID)
-	q.Set("path", relPath)
-	headers := map[string]string{
-		"Range": fmt.Sprintf("bytes=%d-%d", start, end),
-	}
-
-	resp, err := c.doRequest(ctx, c.ioTimeout, http.MethodGet, "/fs/read", q, nil, -1, headers)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
-		return nil, io.EOF
-	}
-	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, mapHTTPError(resp.StatusCode, b)
-	}
-
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	// If server ignored Range and returned 200 OK with full file, slice the block.
-	if resp.StatusCode == http.StatusOK {
-		if start >= int64(len(raw)) {
+		bs := int64(c.blockSize)
+		start := blockIdx * bs
+		end := start + bs - 1
+		if fileSize > 0 && end >= fileSize {
+			end = fileSize - 1
+		}
+		if fileSize > 0 && start >= fileSize {
 			return nil, io.EOF
 		}
-		sliceEnd := end + 1
-		if sliceEnd > int64(len(raw)) {
-			sliceEnd = int64(len(raw))
-		}
-		raw = append([]byte(nil), raw[start:sliceEnd]...)
-	}
 
-	c.blockCache.put(bk, raw)
-	return raw, nil
+		q := url.Values{}
+		q.Set("share", shareID)
+		q.Set("path", relPath)
+		headers := map[string]string{
+			"Range": fmt.Sprintf("bytes=%d-%d", start, end),
+		}
+
+		resp, err := c.doRequest(context.WithoutCancel(ctx), c.ioTimeout, http.MethodGet, "/fs/read", q, nil, -1, headers)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+			return nil, io.EOF
+		}
+		if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			return nil, mapHTTPError(resp.StatusCode, b)
+		}
+
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, err
+		}
+
+		// If server ignored Range and returned 200 OK with full file, slice the block.
+		if resp.StatusCode == http.StatusOK {
+			if start >= int64(len(raw)) {
+				return nil, io.EOF
+			}
+			sliceEnd := end + 1
+			if sliceEnd > int64(len(raw)) {
+				sliceEnd = int64(len(raw))
+			}
+			raw = append([]byte(nil), raw[start:sliceEnd]...)
+		}
+
+		c.blockCache.put(bk, raw)
+		return raw, nil
+	})
 }
 
 // Write issues PUT /fs/write?share=<id>&path=<rel> and invalidates caches.
@@ -726,7 +759,7 @@ func (c *ttlLRU[K, V]) clear() {
 	c.entries = make(map[K]*list.Element)
 }
 
-// --- 64 KB Block Read LRU Cache ---
+// --- 512 KB Block Read LRU Cache ---
 
 type blockKey struct {
 	share string

@@ -369,6 +369,70 @@ struct UnifiedPopoverTests {
 
     @MainActor
     @Test
+    func menuBarPauseTailClipAndBrowseDisabledWhenPaused() throws {
+        _ = NSApplication.shared
+        let tempDownloads = FileManager.default.temporaryDirectory
+        let deviceID = UUID()
+        let client = ConnectedClientInfo(
+            id: deviceID,
+            name: "Pixel 9",
+            capabilities: ["fs-explorer"],
+            fsServer: RemoteFSServerInfo(
+                host: "100.64.0.20",
+                port: 2049,
+                shares: [RemoteShareInfo(id: "internal", name: "Internal Storage", mode: .rw)]
+            )
+        )
+        let plugin = PluginStatusSummary(
+            id: "file-explorer",
+            name: "File Explorer",
+            installedVersion: "0.1.0",
+            enabled: true,
+            running: true,
+            channel: .dev,
+            capabilities: ["fs-explorer"]
+        )
+
+        let menuBar = MenuBarController(
+            bindAddress: "100.64.0.10",
+            port: 9913,
+            isPaused: false,
+            clients: [client],
+            downloadsURL: tempDownloads
+        )
+        menuBar.updatePlugins([plugin], mounts: [], channel: .dev)
+
+        #expect(menuBar.menuItemTitles.contains("Pause TailClip"))
+        #expect(!menuBar.menuItemTitles.contains("Resume TailClip"))
+        #expect(!menuBar.menuItemTitles.contains("Pause Sync"))
+
+        let activeBrowse = try #require(menuBar.menuItems.first { $0.title.contains("Browse in Finder") })
+        #expect(activeBrowse.title == "      Browse in Finder")
+        #expect(activeBrowse.isEnabled == true)
+        #expect(activeBrowse.action != nil)
+
+        menuBar.updateState(bindAddress: "100.64.0.10", port: 9913, isPaused: true, clients: [client])
+
+        #expect(menuBar.menuItemTitles.contains("Resume TailClip"))
+        #expect(!menuBar.menuItemTitles.contains("Pause TailClip"))
+        #expect(!menuBar.menuItemTitles.contains("Resume Sync"))
+
+        let pausedBrowse = try #require(menuBar.menuItems.first { $0.title.contains("Browse in Finder") })
+        #expect(pausedBrowse.title == "      Browse in Finder (Paused)")
+        #expect(pausedBrowse.isEnabled == false)
+        #expect(pausedBrowse.action == nil)
+
+        menuBar.updateState(bindAddress: "100.64.0.10", port: 9913, isPaused: false, clients: [client])
+
+        #expect(menuBar.menuItemTitles.contains("Pause TailClip"))
+        let resumedBrowse = try #require(menuBar.menuItems.first { $0.title.contains("Browse in Finder") })
+        #expect(resumedBrowse.title == "      Browse in Finder")
+        #expect(resumedBrowse.isEnabled == true)
+        #expect(resumedBrowse.action != nil)
+    }
+
+    @MainActor
+    @Test
     func multiFileAndTextConfirmCards() {
         let client = ConnectedClientInfo(id: UUID(), name: "Pixel 9", freeBytes: 500_000_000)
         let controller = UnifiedPopoverController()

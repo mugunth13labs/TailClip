@@ -414,6 +414,9 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         try? config.save()
         clipboardMonitor?.isPaused = paused
         server?.isPaused = paused
+        if paused {
+            invokeFileExplorerAction("unmount_all", deviceID: nil)
+        }
         refreshMenuBar()
     }
 

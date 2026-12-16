@@ -277,7 +277,7 @@ func (m *MountManager) Active() []*ActiveMount {
 }
 
 func (m *MountManager) teardownMount(ctx context.Context, am *ActiveMount) error {
-	unmountCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	unmountCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	unmountErr := m.ops.UnmountNFS(unmountCtx, am.MountPath)

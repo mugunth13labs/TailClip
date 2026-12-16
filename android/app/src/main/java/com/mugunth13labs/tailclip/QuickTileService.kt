@@ -54,7 +54,7 @@ class QuickTileService : TileService() {
 
             snapshot.paused -> {
                 tile.state = Tile.STATE_INACTIVE
-                tile.label = getString(R.string.pause_sync)
+                tile.label = getString(R.string.resume_sync)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     tile.subtitle = snapshot.macName.ifBlank { snapshot.host }
                 }

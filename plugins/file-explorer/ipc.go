@@ -205,15 +205,7 @@ func (a *PluginAgent) handleFrame(ctx context.Context, frame InboundFrame) (stop
 
 	case "device_updated":
 		if frame.Device != nil && frame.Device.ID != "" {
-			dev := *frame.Device
-			a.deviceMu.Lock()
-			a.devices[dev.ID] = dev
-			a.deviceMu.Unlock()
-
-			unmounted, _, _ := a.mounts.UpdateDevice(ctx, dev)
-			if unmounted {
-				_ = a.sendStatus(dev.ID, dev.Name, false, "")
-			}
+			a.handleDeviceUpdated(ctx, *frame.Device)
 		}
 		return false
 
@@ -244,6 +236,22 @@ func (a *PluginAgent) handleFrame(ctx context.Context, frame InboundFrame) (stop
 
 	default:
 		return false
+	}
+}
+
+func (a *PluginAgent) handleDeviceUpdated(ctx context.Context, dev DeviceInfo) {
+	a.deviceMu.Lock()
+	prev, hadPrev := a.devices[dev.ID]
+	a.devices[dev.ID] = dev
+	a.deviceMu.Unlock()
+
+	unmounted, _, _ := a.mounts.UpdateDevice(ctx, dev)
+	if unmounted {
+		name := dev.Name
+		if name == "" && hadPrev {
+			name = prev.Name
+		}
+		_ = a.sendStatus(dev.ID, name, false, "")
 	}
 }
 

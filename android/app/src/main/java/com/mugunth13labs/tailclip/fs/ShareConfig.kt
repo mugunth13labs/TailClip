@@ -125,12 +125,6 @@ class ShareConfigStore(private val context: Context) {
             defaultMode = ShareMode.RO,
             initialSubpath = "DCIM"
         )
-        val PRESET_DOWNLOADS = PresetShareSpec(
-            id = "downloads",
-            name = "Downloads",
-            defaultMode = ShareMode.RW,
-            initialSubpath = "Download"
-        )
         val PRESET_DOCUMENTS = PresetShareSpec(
             id = "documents",
             name = "Documents",
@@ -140,7 +134,6 @@ class ShareConfigStore(private val context: Context) {
 
         val PRESETS: List<PresetShareSpec> = listOf(
             PRESET_DCIM,
-            PRESET_DOWNLOADS,
             PRESET_DOCUMENTS
         )
 

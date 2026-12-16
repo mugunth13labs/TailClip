@@ -15,8 +15,12 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.InetAddress
+import java.net.Socket
 
 class FileExplorerProtocolTest {
 
@@ -27,15 +31,16 @@ class FileExplorerProtocolTest {
     private val httpClient = OkHttpClient()
 
     private lateinit var dcimDir: File
-    private lateinit var downloadsDir: File
+    private lateinit var documentsDir: File
     private lateinit var store: SafShareStore
     private lateinit var server: FileExplorerServer
     private lateinit var baseUrl: String
+    private var serverPort: Int = 0
 
     @Before
     fun setUp() {
         dcimDir = tempFolder.newFolder("dcim")
-        downloadsDir = tempFolder.newFolder("downloads")
+        documentsDir = tempFolder.newFolder("documents")
 
         File(dcimDir, "alphabet.txt").writeText("abcdefghijklmnopqrstuvwxyz")
         File(dcimDir, "sub").mkdirs()
@@ -49,10 +54,10 @@ class FileExplorerProtocolTest {
             isPreset = true,
             enabled = true
         )
-        val downloadsShare = ShareEntry(
-            id = "downloads",
-            name = "Downloads",
-            treeUri = "content://test/downloads",
+        val documentsShare = ShareEntry(
+            id = "documents",
+            name = "Documents",
+            treeUri = "content://test/documents",
             mode = ShareMode.RW,
             isPreset = true,
             enabled = true
@@ -61,10 +66,10 @@ class FileExplorerProtocolTest {
         val backend = FileShareBackend(
             listOf(
                 dcimShare to dcimDir,
-                downloadsShare to downloadsDir
+                documentsShare to documentsDir
             )
         )
-        store = SafShareStore(backend = backend, cacheTtlMs = 2_500L)
+        store = SafShareStore(backend = backend, cacheTtlMs = SafShareStore.DEFAULT_CACHE_TTL_MS)
         server = FileExplorerServer(
             store = store,
             tokenProvider = { validToken },
@@ -72,12 +77,29 @@ class FileExplorerProtocolTest {
         )
         val endpoint = server.start()
         assertNotNull("Server should bind to loopback in tests", endpoint)
-        baseUrl = "http://${endpoint!!.host}:${endpoint.port}"
+        serverPort = endpoint!!.port
+        baseUrl = "http://${endpoint.host}:${endpoint.port}"
     }
 
     @After
     fun tearDown() {
         server.stop()
+    }
+
+    @Test
+    fun presets_onlyContainDcimRoAndDocumentsRw() {
+        assertEquals(2, ShareConfigStore.PRESETS.size)
+        assertEquals("dcim", ShareConfigStore.PRESETS[0].id)
+        assertEquals("DCIM", ShareConfigStore.PRESETS[0].name)
+        assertEquals(ShareMode.RO, ShareConfigStore.PRESETS[0].defaultMode)
+        assertEquals("DCIM", ShareConfigStore.PRESETS[0].initialSubpath)
+
+        assertEquals("documents", ShareConfigStore.PRESETS[1].id)
+        assertEquals("Documents", ShareConfigStore.PRESETS[1].name)
+        assertEquals(ShareMode.RW, ShareConfigStore.PRESETS[1].defaultMode)
+        assertEquals("Documents", ShareConfigStore.PRESETS[1].initialSubpath)
+
+        assertTrue(ShareConfigStore.PRESETS.none { it.id == "downloads" })
     }
 
     @Test
@@ -111,7 +133,7 @@ class FileExplorerProtocolTest {
             assertEquals(2, shares.length())
             assertEquals("dcim", shares.getJSONObject(0).getString("id"))
             assertEquals("ro", shares.getJSONObject(0).getString("mode"))
-            assertEquals("downloads", shares.getJSONObject(1).getString("id"))
+            assertEquals("documents", shares.getJSONObject(1).getString("id"))
             assertEquals("rw", shares.getJSONObject(1).getString("mode"))
         }
     }
@@ -250,7 +272,7 @@ class FileExplorerProtocolTest {
     @Test
     fun rwShare_supportsWriteOffsetTruncateMkdirRenameDelete() {
         // 1. mkdir
-        val mkdirReq = authedRequest("/fs/mkdir?share=downloads&path=projects")
+        val mkdirReq = authedRequest("/fs/mkdir?share=documents&path=projects")
             .post(ByteArray(0).toRequestBody(null))
             .build()
         httpClient.newCall(mkdirReq).execute().use { resp ->
@@ -259,7 +281,7 @@ class FileExplorerProtocolTest {
         }
 
         // 2. write full file
-        val writeReq = authedRequest("/fs/write?share=downloads&path=projects/note.txt")
+        val writeReq = authedRequest("/fs/write?share=documents&path=projects/note.txt")
             .put("hello world".toRequestBody("text/plain".toMediaType()))
             .build()
         httpClient.newCall(writeReq).execute().use { resp ->
@@ -270,7 +292,7 @@ class FileExplorerProtocolTest {
         }
 
         // 3. write at X-Write-Offset with X-Truncate
-        val patchReq = authedRequest("/fs/write?share=downloads&path=projects/note.txt")
+        val patchReq = authedRequest("/fs/write?share=documents&path=projects/note.txt")
             .header("X-Write-Offset", "6")
             .header("X-Truncate", "true")
             .put("mac".toRequestBody("text/plain".toMediaType()))
@@ -283,14 +305,14 @@ class FileExplorerProtocolTest {
         }
 
         // Verify updated content
-        val readReq = authedRequest("/fs/read?share=downloads&path=projects/note.txt").get().build()
+        val readReq = authedRequest("/fs/read?share=documents&path=projects/note.txt").get().build()
         httpClient.newCall(readReq).execute().use { resp ->
             assertEquals(200, resp.code)
             assertEquals("hello mac", resp.body!!.string())
         }
 
         // 4. rename file
-        val renameReq = authedRequest("/fs/rename?share=downloads&from=projects/note.txt&to=projects/final.txt")
+        val renameReq = authedRequest("/fs/rename?share=documents&from=projects/note.txt&to=projects/final.txt")
             .post(ByteArray(0).toRequestBody(null))
             .build()
         httpClient.newCall(renameReq).execute().use { resp ->
@@ -299,25 +321,133 @@ class FileExplorerProtocolTest {
         }
 
         // Verify old name is gone and new name exists
-        httpClient.newCall(authedRequest("/fs/stat?share=downloads&path=projects/note.txt").get().build()).execute().use {
+        httpClient.newCall(authedRequest("/fs/stat?share=documents&path=projects/note.txt").get().build()).execute().use {
             assertEquals(404, it.code)
         }
-        httpClient.newCall(authedRequest("/fs/stat?share=downloads&path=projects/final.txt").get().build()).execute().use {
+        httpClient.newCall(authedRequest("/fs/stat?share=documents&path=projects/final.txt").get().build()).execute().use {
             assertEquals(200, it.code)
         }
 
         // 5. delete non-empty dir fails with 409
-        httpClient.newCall(authedRequest("/fs/delete?share=downloads&path=projects").delete().build()).execute().use {
+        httpClient.newCall(authedRequest("/fs/delete?share=documents&path=projects").delete().build()).execute().use {
             assertEquals(409, it.code)
         }
 
         // 6. delete file then empty dir
-        httpClient.newCall(authedRequest("/fs/delete?share=downloads&path=projects/final.txt").delete().build()).execute().use {
+        httpClient.newCall(authedRequest("/fs/delete?share=documents&path=projects/final.txt").delete().build()).execute().use {
             assertEquals(200, it.code)
         }
-        httpClient.newCall(authedRequest("/fs/delete?share=downloads&path=projects").delete().build()).execute().use {
+        httpClient.newCall(authedRequest("/fs/delete?share=documents&path=projects").delete().build()).execute().use {
             assertEquals(200, it.code)
         }
+    }
+
+    @Test
+    fun http11KeepAlive_servesMultipleRequestsOverSingleTcpSocket() {
+        Socket("127.0.0.1", serverPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+
+            // Request 1: default HTTP/1.1 keep-alive
+            out.write(
+                (
+                    "GET /fs/shares HTTP/1.1\r\n" +
+                        "Host: 127.0.0.1\r\n" +
+                        "Authorization: Bearer $validToken\r\n\r\n"
+                    ).toByteArray(Charsets.US_ASCII)
+            )
+            out.flush()
+            val resp1 = readRawHttpResponse(input)
+            assertEquals(200, resp1.statusCode)
+            assertEquals("keep-alive", resp1.headers["connection"])
+            assertEquals(2, JSONObject(resp1.body).getJSONArray("shares").length())
+
+            // Request 2 on the SAME socket
+            out.write(
+                (
+                    "GET /fs/list?share=dcim&path= HTTP/1.1\r\n" +
+                        "Host: 127.0.0.1\r\n" +
+                        "Authorization: Bearer $validToken\r\n\r\n"
+                    ).toByteArray(Charsets.US_ASCII)
+            )
+            out.flush()
+            val resp2 = readRawHttpResponse(input)
+            assertEquals(200, resp2.statusCode)
+            assertEquals("keep-alive", resp2.headers["connection"])
+            assertEquals(2, JSONObject(resp2.body).getJSONArray("entries").length())
+
+            // Request 3 on the SAME socket with Connection: close
+            out.write(
+                (
+                    "GET /fs/read?share=dcim&path=alphabet.txt HTTP/1.1\r\n" +
+                        "Host: 127.0.0.1\r\n" +
+                        "Authorization: Bearer $validToken\r\n" +
+                        "Range: bytes=0-4\r\n" +
+                        "Connection: close\r\n\r\n"
+                    ).toByteArray(Charsets.US_ASCII)
+            )
+            out.flush()
+            val resp3 = readRawHttpResponse(input)
+            assertEquals(206, resp3.statusCode)
+            assertEquals("close", resp3.headers["connection"])
+            assertEquals("5", resp3.headers["content-length"])
+            assertEquals("abcde", resp3.body)
+            assertEquals(-1, input.read())
+        }
+    }
+
+    @Test
+    fun safShareStore_statServesFromListCacheWithinTtl() {
+        assertEquals(15_000L, SafShareStore.DEFAULT_CACHE_TTL_MS)
+
+        var nowMs = 1_000L
+        var listCalls = 0
+        var statCalls = 0
+        val dcimShare = ShareEntry("dcim", "DCIM", "content://test/dcim", ShareMode.RO, isPreset = true, enabled = true)
+        val delegate = FileShareBackend(listOf(dcimShare to dcimDir))
+        val countingBackend = object : ShareBackend by delegate {
+            override fun list(shareId: String, segments: List<String>): List<FsEntry> {
+                listCalls++
+                return delegate.list(shareId, segments)
+            }
+
+            override fun stat(shareId: String, segments: List<String>): FsEntry {
+                statCalls++
+                return delegate.stat(shareId, segments)
+            }
+        }
+
+        val cachedStore = SafShareStore(backend = countingBackend, clockMs = { nowMs })
+
+        // Warm listCache for root directory
+        val listed = cachedStore.list("dcim", "")
+        assertEquals(2, listed.size)
+        assertEquals(1, listCalls)
+        assertEquals(0, statCalls)
+
+        // stat() for existing entry in cached parent must NOT call backend.stat()
+        val entry = cachedStore.stat("dcim", "alphabet.txt")
+        assertEquals("alphabet.txt", entry.name)
+        assertEquals(26L, entry.size)
+        assertFalse(entry.isDir)
+        assertEquals(0, statCalls)
+
+        // stat() for missing entry in cached parent must throw 404 without calling backend.stat()
+        var threw404 = false
+        try {
+            cachedStore.stat("dcim", "missing.txt")
+        } catch (err: FsException) {
+            threw404 = err.statusCode == 404
+        }
+        assertTrue("Expected 404 FsException for missing entry in cached parent", threw404)
+        assertEquals(0, statCalls)
+
+        // After 15s TTL expires, stat() falls back to backend.stat()
+        nowMs += SafShareStore.DEFAULT_CACHE_TTL_MS + 1L
+        val refreshed = cachedStore.stat("dcim", "alphabet.txt")
+        assertEquals("alphabet.txt", refreshed.name)
+        assertEquals(1, statCalls)
     }
 
     @Test
@@ -337,8 +467,8 @@ class FileExplorerProtocolTest {
             port = 49152,
             shares = listOf(
                 ShareEntry("dcim", "DCIM", "content://dcim", ShareMode.RO, isPreset = true, enabled = true),
-                ShareEntry("downloads", "Downloads", "content://dl", ShareMode.RW, isPreset = true, enabled = true),
-                ShareEntry("documents", "Documents", "content://docs", ShareMode.RW, isPreset = true, enabled = false)
+                ShareEntry("documents", "Documents", "content://docs", ShareMode.RW, isPreset = true, enabled = true),
+                ShareEntry("custom_a1b2c3d4", "Projects", "content://proj", ShareMode.RW, isPreset = false, enabled = false)
             )
         )
         val enabledJson = JSONObject(SyncClient.buildDeviceInfoJson(12_345_678_900L, fsInfo))
@@ -355,7 +485,7 @@ class FileExplorerProtocolTest {
         assertEquals("dcim", shares.getJSONObject(0).getString("id"))
         assertEquals("DCIM", shares.getJSONObject(0).getString("name"))
         assertEquals("ro", shares.getJSONObject(0).getString("mode"))
-        assertEquals("downloads", shares.getJSONObject(1).getString("id"))
+        assertEquals("documents", shares.getJSONObject(1).getString("id"))
         assertEquals("rw", shares.getJSONObject(1).getString("mode"))
     }
 
@@ -375,6 +505,51 @@ class FileExplorerProtocolTest {
         assertFalse(FileExplorerServer.isTailscaleIpv4(InetAddress.getByName("100.128.0.1").address))
         assertFalse(FileExplorerServer.isTailscaleIpv4(InetAddress.getByName("127.0.0.1").address))
         assertFalse(FileExplorerServer.isTailscaleIpv4(InetAddress.getByName("192.168.1.10").address))
+    }
+
+    private data class RawHttpResponse(
+        val statusCode: Int,
+        val headers: Map<String, String>,
+        val body: String
+    )
+
+    private fun readRawHttpResponse(input: InputStream): RawHttpResponse {
+        val statusLine = readAsciiLine(input)
+        val statusCode = statusLine.split(' ')[1].toInt()
+        val headers = LinkedHashMap<String, String>()
+        while (true) {
+            val line = readAsciiLine(input)
+            if (line.isEmpty()) break
+            val colon = line.indexOf(':')
+            if (colon > 0) {
+                headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim().lowercase()
+            }
+        }
+        val contentLength = headers["content-length"]?.toInt() ?: 0
+        val bodyBytes = ByteArray(contentLength)
+        var offset = 0
+        while (offset < contentLength) {
+            val read = input.read(bodyBytes, offset, contentLength - offset)
+            assertTrue("Unexpected EOF while reading HTTP response body", read > 0)
+            offset += read
+        }
+        return RawHttpResponse(statusCode, headers, String(bodyBytes, Charsets.UTF_8))
+    }
+
+    private fun readAsciiLine(input: InputStream): String {
+        val out = ByteArrayOutputStream()
+        var prevCr = false
+        while (true) {
+            val b = input.read()
+            assertTrue("Unexpected EOF while reading HTTP response header", b >= 0)
+            if (b == '\n'.code) {
+                val bytes = out.toByteArray()
+                val len = if (prevCr && bytes.isNotEmpty()) bytes.size - 1 else bytes.size
+                return String(bytes, 0, len, Charsets.ISO_8859_1)
+            }
+            prevCr = (b == '\r'.code)
+            out.write(b)
+        }
     }
 
     private fun authedRequest(pathAndQuery: String): Request.Builder {

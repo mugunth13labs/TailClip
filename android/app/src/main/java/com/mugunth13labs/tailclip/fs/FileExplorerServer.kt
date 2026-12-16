@@ -127,45 +127,102 @@ class FileExplorerServer(
     private fun handleClient(socket: Socket) {
         socket.use { sock ->
             sock.soTimeout = SOCKET_TIMEOUT_MS
-            val input = BufferedInputStream(sock.getInputStream(), 16_384)
-            val output = BufferedOutputStream(sock.getOutputStream(), 16_384)
+            sock.tcpNoDelay = true
+            val input = BufferedInputStream(sock.getInputStream(), SOCKET_BUFFER_BYTES)
+            val output = BufferedOutputStream(sock.getOutputStream(), SOCKET_BUFFER_BYTES)
 
-            try {
-                val request = readHttpRequestHead(input) ?: return
-                val expectedToken = tokenProvider().trim()
-                val presentedToken = extractToken(request.headers, request.queryParams)
-                if (expectedToken.isEmpty() || !constantTimeEquals(presentedToken, expectedToken)) {
-                    writeJsonResponse(output, 401, "Unauthorized", """{"error":"unauthorized"}""")
-                    return
-                }
+            var requestCount = 0
+            while (running.get() && !sock.isClosed && requestCount < MAX_KEEP_ALIVE_REQUESTS) {
+                try {
+                    val request = readHttpRequestHead(input) ?: break
+                    requestCount++
 
-                routeRequest(request, input, output)
-            } catch (fsErr: FsException) {
-                val body = JSONObject().put("error", fsErr.errorCode).toString()
-                writeJsonResponse(output, fsErr.statusCode, statusReason(fsErr.statusCode), body)
-            } catch (_: EOFException) {
-                // Client disconnected cleanly
-            } catch (_: IOException) {
-                // Socket error
-            } catch (t: Throwable) {
-                val body = JSONObject().put("error", "internal_error").toString()
-                runCatching {
-                    writeJsonResponse(output, 500, "Internal Server Error", body)
+                    val expectedToken = tokenProvider().trim()
+                    val presentedToken = extractToken(request.headers, request.queryParams)
+                    if (expectedToken.isEmpty() || !constantTimeEquals(presentedToken, expectedToken)) {
+                        writeJsonResponse(
+                            output,
+                            401,
+                            "Unauthorized",
+                            """{"error":"unauthorized"}""",
+                            keepAlive = false
+                        )
+                        break
+                    }
+
+                    val canKeepAlive = shouldKeepAlive(request, requestCount)
+                    val keepConnectionOpen = routeRequest(request, input, output, canKeepAlive)
+                    if (!keepConnectionOpen) {
+                        break
+                    }
+                } catch (fsErr: FsException) {
+                    val body = JSONObject().put("error", fsErr.errorCode).toString()
+                    runCatching {
+                        writeJsonResponse(
+                            output,
+                            fsErr.statusCode,
+                            statusReason(fsErr.statusCode),
+                            body,
+                            keepAlive = false
+                        )
+                    }
+                    break
+                } catch (_: EOFException) {
+                    // Client disconnected cleanly
+                    break
+                } catch (_: IOException) {
+                    // Socket timeout or error
+                    break
+                } catch (t: Throwable) {
+                    val body = JSONObject().put("error", "internal_error").toString()
+                    runCatching {
+                        writeJsonResponse(
+                            output,
+                            500,
+                            "Internal Server Error",
+                            body,
+                            keepAlive = false
+                        )
+                    }
+                    break
                 }
             }
         }
     }
 
+    private fun shouldKeepAlive(request: HttpRequestHead, requestCount: Int): Boolean {
+        if (requestCount >= MAX_KEEP_ALIVE_REQUESTS) return false
+        val connectionTokens = request.headers["connection"]
+            ?.lowercase()
+            ?.split(',')
+            ?.map { it.trim() }
+            .orEmpty()
+        if ("close" in connectionTokens) return false
+        val isHttp11 = request.httpVersion == "HTTP/1.1"
+        val wantsKeepAlive = if (isHttp11) true else ("keep-alive" in connectionTokens)
+        if (!wantsKeepAlive) return false
+        // Close connection if a non-PUT request carries an unexpected body to prevent stream desync
+        if (request.method != "PUT") {
+            val contentLength = request.headers["content-length"]?.trim()?.toLongOrNull() ?: 0L
+            if (contentLength > 0L) return false
+        }
+        return true
+    }
+
+    private fun connectionHeaderValue(keepAlive: Boolean): String =
+        if (keepAlive) "keep-alive" else "close"
+
     private fun routeRequest(
         request: HttpRequestHead,
         input: BufferedInputStream,
-        output: BufferedOutputStream
-    ) {
+        output: BufferedOutputStream,
+        keepAlive: Boolean
+    ): Boolean {
         val method = request.method
         val path = request.path
         val q = request.queryParams
 
-        when {
+        return when {
             method == "GET" && path == "/fs/shares" -> {
                 val shares = store.listShares()
                 val arr = JSONArray()
@@ -178,7 +235,8 @@ class FileExplorerServer(
                     )
                 }
                 val body = JSONObject().put("shares", arr).toString()
-                writeJsonResponse(output, 200, "OK", body)
+                writeJsonResponse(output, 200, "OK", body, keepAlive)
+                keepAlive
             }
 
             method == "GET" && path == "/fs/list" -> {
@@ -190,20 +248,22 @@ class FileExplorerServer(
                     arr.put(entryToJson(entry))
                 }
                 val body = JSONObject().put("entries", arr).toString()
-                writeJsonResponse(output, 200, "OK", body)
+                writeJsonResponse(output, 200, "OK", body, keepAlive)
+                keepAlive
             }
 
             method == "GET" && path == "/fs/stat" -> {
                 val shareId = requireQueryParam(q, "share")
                 val relPath = q["path"] ?: ""
                 val entry = store.stat(shareId, relPath)
-                writeJsonResponse(output, 200, "OK", entryToJson(entry).toString())
+                writeJsonResponse(output, 200, "OK", entryToJson(entry).toString(), keepAlive)
+                keepAlive
             }
 
             method == "GET" && path == "/fs/read" -> {
                 val shareId = requireQueryParam(q, "share")
                 val relPath = requireQueryParam(q, "path")
-                handleRead(shareId, relPath, request.headers["range"], output)
+                handleRead(shareId, relPath, request.headers["range"], output, keepAlive)
             }
 
             method == "PUT" && path == "/fs/write" -> {
@@ -216,9 +276,10 @@ class FileExplorerServer(
                         output,
                         411,
                         "Length Required",
-                        """{"error":"length_required"}"""
+                        """{"error":"length_required"}""",
+                        keepAlive = false
                     )
-                    return
+                    return false
                 }
                 val offsetHeader = request.headers["x-write-offset"]?.trim()
                 val writeOffset = if (offsetHeader.isNullOrEmpty()) {
@@ -245,21 +306,24 @@ class FileExplorerServer(
                     .put("ok", true)
                     .put("size", finalSize)
                     .toString()
-                writeJsonResponse(output, 200, "OK", body)
+                writeJsonResponse(output, 200, "OK", body, keepAlive)
+                keepAlive
             }
 
             method == "POST" && path == "/fs/mkdir" -> {
                 val shareId = requireQueryParam(q, "share")
                 val relPath = requireQueryParam(q, "path")
                 store.mkdir(shareId, relPath)
-                writeJsonResponse(output, 200, "OK", """{"ok":true}""")
+                writeJsonResponse(output, 200, "OK", """{"ok":true}""", keepAlive)
+                keepAlive
             }
 
             method == "DELETE" && path == "/fs/delete" -> {
                 val shareId = requireQueryParam(q, "share")
                 val relPath = requireQueryParam(q, "path")
                 store.delete(shareId, relPath)
-                writeJsonResponse(output, 200, "OK", """{"ok":true}""")
+                writeJsonResponse(output, 200, "OK", """{"ok":true}""", keepAlive)
+                keepAlive
             }
 
             method == "POST" && path == "/fs/rename" -> {
@@ -267,11 +331,13 @@ class FileExplorerServer(
                 val from = requireQueryParam(q, "from")
                 val to = requireQueryParam(q, "to")
                 store.rename(shareId, from, to)
-                writeJsonResponse(output, 200, "OK", """{"ok":true}""")
+                writeJsonResponse(output, 200, "OK", """{"ok":true}""", keepAlive)
+                keepAlive
             }
 
             else -> {
-                writeJsonResponse(output, 404, "Not Found", """{"error":"not_found"}""")
+                writeJsonResponse(output, 404, "Not Found", """{"error":"not_found"}""", keepAlive = false)
+                false
             }
         }
     }
@@ -280,8 +346,9 @@ class FileExplorerServer(
         shareId: String,
         relPath: String,
         rangeHeader: String?,
-        output: BufferedOutputStream
-    ) {
+        output: BufferedOutputStream,
+        keepAlive: Boolean
+    ): Boolean {
         if (rangeHeader.isNullOrBlank()) {
             store.openRead(shareId, relPath, offset = 0L, length = null).use { handle ->
                 val headers = buildString {
@@ -289,13 +356,13 @@ class FileExplorerServer(
                     append("Content-Type: ").append(handle.mimeType).append("\r\n")
                     append("Accept-Ranges: bytes\r\n")
                     append("Content-Length: ").append(handle.length).append("\r\n")
-                    append("Connection: close\r\n\r\n")
+                    append("Connection: ").append(connectionHeaderValue(keepAlive)).append("\r\n\r\n")
                 }
                 output.write(headers.toByteArray(Charsets.US_ASCII))
-                streamExact(handle.stream, output, handle.length)
+                val complete = streamExact(handle.stream, output, handle.length)
                 output.flush()
+                return keepAlive && complete
             }
-            return
         }
 
         val entry = store.stat(shareId, relPath)
@@ -316,7 +383,7 @@ class FileExplorerServer(
             output.write(headers.toByteArray(Charsets.US_ASCII))
             output.write(bodyBytes)
             output.flush()
-            return
+            return false
         }
 
         val (start, end) = byteRange
@@ -329,16 +396,17 @@ class FileExplorerServer(
                 append("Content-Range: bytes ").append(start).append('-').append(end)
                     .append('/').append(handle.totalSize).append("\r\n")
                 append("Content-Length: ").append(handle.length).append("\r\n")
-                append("Connection: close\r\n\r\n")
+                append("Connection: ").append(connectionHeaderValue(keepAlive)).append("\r\n\r\n")
             }
             output.write(headers.toByteArray(Charsets.US_ASCII))
-            streamExact(handle.stream, output, handle.length)
+            val complete = streamExact(handle.stream, output, handle.length)
             output.flush()
+            return keepAlive && complete
         }
     }
 
-    private fun streamExact(input: InputStream, output: BufferedOutputStream, length: Long) {
-        val buffer = ByteArray(65_536)
+    private fun streamExact(input: InputStream, output: BufferedOutputStream, length: Long): Boolean {
+        val buffer = ByteArray(SOCKET_BUFFER_BYTES)
         var remaining = length
         while (remaining > 0L) {
             val toRead = remaining.coerceAtMost(buffer.size.toLong()).toInt()
@@ -347,6 +415,7 @@ class FileExplorerServer(
             output.write(buffer, 0, read)
             remaining -= read
         }
+        return remaining == 0L
     }
 
     private fun entryToJson(entry: FsEntry): JSONObject {
@@ -369,14 +438,15 @@ class FileExplorerServer(
         output: BufferedOutputStream,
         statusCode: Int,
         reason: String,
-        jsonBody: String
+        jsonBody: String,
+        keepAlive: Boolean
     ) {
         val bodyBytes = jsonBody.toByteArray(Charsets.UTF_8)
         val header = buildString {
             append("HTTP/1.1 ").append(statusCode).append(' ').append(reason).append("\r\n")
             append("Content-Type: application/json; charset=utf-8\r\n")
             append("Content-Length: ").append(bodyBytes.size).append("\r\n")
-            append("Connection: close\r\n\r\n")
+            append("Connection: ").append(connectionHeaderValue(keepAlive)).append("\r\n\r\n")
         }
         output.write(header.toByteArray(Charsets.US_ASCII))
         output.write(bodyBytes)
@@ -386,6 +456,7 @@ class FileExplorerServer(
     private data class HttpRequestHead(
         val method: String,
         val path: String,
+        val httpVersion: String,
         val queryParams: Map<String, String>,
         val headers: Map<String, String>
     )
@@ -399,6 +470,7 @@ class FileExplorerServer(
         }
         val method = parts[0].uppercase()
         val rawTarget = parts[1]
+        val httpVersion = if (parts.size >= 3) parts[2].uppercase() else "HTTP/1.1"
 
         val queryIdx = rawTarget.indexOf('?')
         val path = if (queryIdx >= 0) rawTarget.substring(0, queryIdx) else rawTarget
@@ -425,6 +497,7 @@ class FileExplorerServer(
         return HttpRequestHead(
             method = method,
             path = path,
+            httpVersion = httpVersion,
             queryParams = queryParams,
             headers = headers
         )
@@ -498,6 +571,8 @@ class FileExplorerServer(
 
     companion object {
         private const val SOCKET_TIMEOUT_MS = 30_000
+        private const val SOCKET_BUFFER_BYTES = 65_536
+        private const val MAX_KEEP_ALIVE_REQUESTS = 200
         private const val MAX_LINE_BYTES = 8_192
         private const val MAX_HEADER_BYTES = 65_536
 

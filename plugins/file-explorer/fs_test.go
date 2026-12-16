@@ -581,10 +581,23 @@ func TestReadWriteShareMutations(t *testing.T) {
 }
 
 func TestReadAtRangeStreamingAndBlockCache(t *testing.T) {
+	if DefaultBlockSize != 512*1024 {
+		t.Fatalf("expected DefaultBlockSize=524288, got %d", DefaultBlockSize)
+	}
+	if DefaultBlockCacheMaxBlocks != 128 {
+		t.Fatalf("expected DefaultBlockCacheMaxBlocks=128, got %d", DefaultBlockCacheMaxBlocks)
+	}
+	if DefaultMetaCacheMaxEntries != 50_000 {
+		t.Fatalf("expected DefaultMetaCacheMaxEntries=50000, got %d", DefaultMetaCacheMaxEntries)
+	}
+	if DefaultMetaCacheTTL != 15*time.Second {
+		t.Fatalf("expected DefaultMetaCacheTTL=15s, got %v", DefaultMetaCacheTTL)
+	}
+
 	mock, _, client, vfs := newTestEnv(t)
 
-	// Create a 200 KB deterministic binary payload (>3 blocks of 64 KB).
-	payload := make([]byte, 200*1024)
+	// Create a 1.5 MB deterministic binary payload (3 full blocks of 512 KB).
+	payload := make([]byte, 3*512*1024)
 	for i := range payload {
 		payload[i] = byte((i*31 + 17) & 0xff)
 	}
@@ -598,20 +611,20 @@ func TestReadAtRangeStreamingAndBlockCache(t *testing.T) {
 
 	mock.resetCalls()
 
-	// 1. Read 1024 bytes at offset 100000 (inside block 1: [65536..131071]).
+	// 1. Read 1024 bytes at offset 600000 (inside block 1: [524288..1048575]).
 	buf := make([]byte, 1024)
-	n, err := f.ReadAt(buf, 100000)
+	n, err := f.ReadAt(buf, 600000)
 	if err != nil || n != 1024 {
 		t.Fatalf("ReadAt #1: n=%d err=%v", n, err)
 	}
-	if !bytes.Equal(buf, payload[100000:101024]) {
+	if !bytes.Equal(buf, payload[600000:601024]) {
 		t.Fatalf("ReadAt #1 payload mismatch")
 	}
 	if gotCalls := mock.totalCalls.Load(); gotCalls != 1 {
 		t.Fatalf("expected exactly 1 HTTP Range call, got %d", gotCalls)
 	}
 	ranges := mock.getRangeHeaders()
-	if len(ranges) != 1 || ranges[0] != "bytes=65536-131071" {
+	if len(ranges) != 1 || ranges[0] != "bytes=524288-1048575" {
 		t.Fatalf("unexpected Range header: %v", ranges)
 	}
 	if client.BlockCacheMisses.Load() != 1 || client.BlockCacheHits.Load() != 0 {
@@ -619,13 +632,13 @@ func TestReadAtRangeStreamingAndBlockCache(t *testing.T) {
 			client.BlockCacheHits.Load(), client.BlockCacheMisses.Load())
 	}
 
-	// 2. Read another slice in block 1 (offset 70000, len 4096) -> must be a cache HIT (0 HTTP calls).
+	// 2. Read another slice in block 1 (offset 530000, len 4096) -> must be a cache HIT (0 HTTP calls).
 	buf2 := make([]byte, 4096)
-	n, err = f.ReadAt(buf2, 70000)
+	n, err = f.ReadAt(buf2, 530000)
 	if err != nil || n != 4096 {
 		t.Fatalf("ReadAt #2: n=%d err=%v", n, err)
 	}
-	if !bytes.Equal(buf2, payload[70000:74096]) {
+	if !bytes.Equal(buf2, payload[530000:534096]) {
 		t.Fatalf("ReadAt #2 payload mismatch")
 	}
 	if gotCalls := mock.totalCalls.Load(); gotCalls != 1 {
@@ -635,13 +648,13 @@ func TestReadAtRangeStreamingAndBlockCache(t *testing.T) {
 		t.Fatalf("expected 1 block cache hit, got %d", client.BlockCacheHits.Load())
 	}
 
-	// 3. Cross-block read spanning block 1 (hit) and block 2 (miss: [131072..196607]).
+	// 3. Cross-block read spanning block 1 (hit) and block 2 (miss: [1048576..1572863]).
 	buf3 := make([]byte, 4096)
-	n, err = f.ReadAt(buf3, 130000)
+	n, err = f.ReadAt(buf3, 1047000)
 	if err != nil || n != 4096 {
 		t.Fatalf("ReadAt #3: n=%d err=%v", n, err)
 	}
-	if !bytes.Equal(buf3, payload[130000:134096]) {
+	if !bytes.Equal(buf3, payload[1047000:1051096]) {
 		t.Fatalf("ReadAt #3 cross-block payload mismatch")
 	}
 	if gotCalls := mock.totalCalls.Load(); gotCalls != 2 {
@@ -977,6 +990,283 @@ func TestPluginSocketIPCRoundTrip(t *testing.T) {
 	// 7. Send shutdown -> plugin exits cleanly.
 	sendMsg(map[string]any{"type": "shutdown"})
 
+	select {
+	case err := <-agentDone:
+		if err != nil {
+			t.Fatalf("PluginAgent exited with error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for PluginAgent shutdown")
+	}
+}
+
+func TestSingleflightDeduplication(t *testing.T) {
+	mock := newMockAndroidFS()
+	payload := make([]byte, 2*512*1024)
+	for i := range payload {
+		payload[i] = byte((i*13 + 7) & 0xff)
+	}
+	mock.setFile("downloads", "photo_grid.bin", payload)
+
+	// Wrap mock with a small artificial delay so concurrent requests reliably overlap in flight.
+	delayed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(40 * time.Millisecond)
+		mock.ServeHTTP(w, r)
+	})
+	srv := httptest.NewServer(delayed)
+	defer srv.Close()
+
+	client := NewClient(ClientConfig{
+		BaseURL:       srv.URL,
+		TokenProvider: StaticTokenProvider(testBearerToken),
+	})
+	defer client.CloseIdleConnections()
+
+	// 1. 16 concurrent reads of different offsets inside the SAME 512 KB block (block 0) -> 1 HTTP call.
+	mock.resetCalls()
+	const workers = 16
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			off := int64(idx * 4096)
+			buf := make([]byte, 2048)
+			n, err := client.ReadAt(context.Background(), "downloads", "photo_grid.bin", buf, off, int64(len(payload)))
+			if err != nil {
+				errs <- fmt.Errorf("worker %d ReadAt error: %w", idx, err)
+				return
+			}
+			if n != 2048 || !bytes.Equal(buf, payload[off:off+2048]) {
+				errs <- fmt.Errorf("worker %d payload mismatch (n=%d)", idx, n)
+				return
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if calls := mock.totalCalls.Load(); calls != 1 {
+		t.Fatalf("expected singleflight to coalesce %d concurrent block reads into 1 HTTP request, got %d", workers, calls)
+	}
+	if misses := client.BlockCacheMisses.Load(); misses != 1 {
+		t.Fatalf("expected 1 block cache miss, got %d", misses)
+	}
+
+	// 2. Concurrent identical List requests -> 1 HTTP call.
+	client.ClearCaches()
+	mock.resetCalls()
+	startList := make(chan struct{})
+	listErrs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-startList
+			entries, err := client.List(context.Background(), "downloads", "")
+			if err != nil {
+				listErrs <- err
+				return
+			}
+			if len(entries) < 2 {
+				listErrs <- fmt.Errorf("unexpected entries count: %d", len(entries))
+			}
+		}()
+	}
+	close(startList)
+	wg.Wait()
+	close(listErrs)
+	for err := range listErrs {
+		t.Fatal(err)
+	}
+	if calls := mock.totalCalls.Load(); calls != 1 {
+		t.Fatalf("expected singleflight to coalesce %d concurrent List calls into 1 HTTP request, got %d", workers, calls)
+	}
+
+	// 3. Concurrent identical Stat requests -> 1 HTTP call.
+	client.ClearCaches()
+	mock.resetCalls()
+	startStat := make(chan struct{})
+	statErrs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-startStat
+			entry, err := client.Stat(context.Background(), "downloads", "readme.txt")
+			if err != nil {
+				statErrs <- err
+				return
+			}
+			if entry.Name != "readme.txt" {
+				statErrs <- fmt.Errorf("unexpected stat entry: %+v", entry)
+			}
+		}()
+	}
+	close(startStat)
+	wg.Wait()
+	close(statErrs)
+	for err := range statErrs {
+		t.Fatal(err)
+	}
+	if calls := mock.totalCalls.Load(); calls != 1 {
+		t.Fatalf("expected singleflight to coalesce %d concurrent Stat calls into 1 HTTP request, got %d", workers, calls)
+	}
+}
+
+func TestDeviceUpdatedAutoUnmount(t *testing.T) {
+	mock := newMockAndroidFS()
+	httpSrv := httptest.NewServer(mock)
+	defer httpSrv.Close()
+
+	parsedURL, err := url.Parse(httpSrv.URL)
+	if err != nil {
+		t.Fatalf("parse httptest url: %v", err)
+	}
+	host, portStr, err := net.SplitHostPort(parsedURL.Host)
+	if err != nil {
+		t.Fatalf("split host port: %v", err)
+	}
+	port, _ := strconv.Atoi(portStr)
+
+	tmpDir := t.TempDir()
+	sockPath := filepath.Join(tmpDir, "plugins.sock")
+	mountBase := filepath.Join(tmpDir, "TailClip")
+
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer ln.Close()
+
+	fakeOps := newFakeMountOps()
+	mounts := NewMountManager(mountBase, StaticTokenProvider(testBearerToken), fakeOps)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	agentDone := make(chan error, 1)
+	go func() {
+		conn, err := DialPluginSocket(ctx, sockPath)
+		if err != nil {
+			agentDone <- err
+			return
+		}
+		defer conn.Close()
+		agent := NewPluginAgent(conn, mounts)
+		agentDone <- agent.Run(ctx)
+	}()
+
+	coreConn, err := ln.Accept()
+	if err != nil {
+		t.Fatalf("accept unix: %v", err)
+	}
+	defer coreConn.Close()
+
+	reader := bufio.NewReader(coreConn)
+	readMsg := func() map[string]any {
+		t.Helper()
+		_ = coreConn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("read IPC frame: %v", err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(line, &m); err != nil {
+			t.Fatalf("unmarshal IPC frame %q: %v", string(line), err)
+		}
+		return m
+	}
+	sendMsg := func(v any) {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal IPC frame: %v", err)
+		}
+		b = append(b, '\n')
+		if _, err := coreConn.Write(b); err != nil {
+			t.Fatalf("write IPC frame: %v", err)
+		}
+	}
+
+	// Register frame
+	_ = readMsg()
+
+	dev := DeviceInfo{
+		ID:           "dev-pause-test",
+		Name:         "Pixel 9 Pro",
+		FreeBytes:    987654321,
+		Capabilities: []string{"clipboard", "fs-explorer"},
+		FSServer: &FSServerInfo{
+			Host:   host,
+			Port:   port,
+			Shares: mock.shares,
+		},
+	}
+	sendMsg(map[string]any{"type": "device_connected", "device": dev})
+	sendMsg(map[string]any{
+		"type":       "invoke_action",
+		"request_id": "req-mount-1",
+		"action_id":  "browse_device",
+		"device_id":  dev.ID,
+	})
+	stMount := readMsg()
+	if stMount["type"] != "status_update" || stMount["mounted"] != true {
+		t.Fatalf("expected mounted=true status_update, got %+v", stMount)
+	}
+	_ = readMsg() // action_result
+
+	// Case 1: device_updated with fs_server == nil (e.g., Android paused TailClip) -> auto-unmount.
+	pausedDev := DeviceInfo{
+		ID:           dev.ID,
+		Name:         dev.Name,
+		FreeBytes:    dev.FreeBytes,
+		Capabilities: []string{"clipboard", "fs-explorer"},
+		FSServer:     nil,
+	}
+	sendMsg(map[string]any{"type": "device_updated", "device": pausedDev})
+	stUnmount1 := readMsg()
+	if stUnmount1["type"] != "status_update" || stUnmount1["mounted"] != false || stUnmount1["device_id"] != dev.ID {
+		t.Fatalf("expected auto-unmount status_update(mounted:false) when fs_server==nil, got %+v", stUnmount1)
+	}
+	if active := mounts.Active(); len(active) != 0 {
+		t.Fatalf("expected 0 active mounts after fs_server==nil, got %d", len(active))
+	}
+
+	// Case 2: re-enable fs_server, mount again, then send device_updated without fs-explorer capability.
+	sendMsg(map[string]any{"type": "device_updated", "device": dev})
+	sendMsg(map[string]any{
+		"type":       "invoke_action",
+		"request_id": "req-mount-2",
+		"action_id":  "browse_device",
+		"device_id":  dev.ID,
+	})
+	_ = readMsg() // status_update mounted:true
+	_ = readMsg() // action_result
+
+	noCapDev := DeviceInfo{
+		ID:           dev.ID,
+		Name:         dev.Name,
+		FreeBytes:    dev.FreeBytes,
+		Capabilities: []string{"clipboard"},
+		FSServer:     dev.FSServer,
+	}
+	sendMsg(map[string]any{"type": "device_updated", "device": noCapDev})
+	stUnmount2 := readMsg()
+	if stUnmount2["type"] != "status_update" || stUnmount2["mounted"] != false || stUnmount2["device_id"] != dev.ID {
+		t.Fatalf("expected auto-unmount status_update(mounted:false) when fs-explorer capability removed, got %+v", stUnmount2)
+	}
+	if active := mounts.Active(); len(active) != 0 {
+		t.Fatalf("expected 0 active mounts after capability removal, got %d", len(active))
+	}
+
+	sendMsg(map[string]any{"type": "shutdown"})
 	select {
 	case err := <-agentDone:
 		if err != nil {

@@ -59,6 +59,9 @@ class SyncService : Service() {
     @Volatile
     private var latestToken: String = ""
 
+    @Volatile
+    private var latestPaused: Boolean = false
+
     private var lastPersistentStatusKey: String? = null
     private var lastActiveBatchId: Long = -1L
     private var lastCompletedBatchId: Long = -1L
@@ -84,6 +87,7 @@ class SyncService : Service() {
         serviceScope.launch {
             config.configFlow.collectLatest { snapshot ->
                 latestToken = snapshot.token
+                latestPaused = snapshot.paused
                 TransferTracker.updateFromConfig(snapshot)
                 if (isSyncActive.get()) {
                     syncClient.updateConfig(snapshot)
@@ -116,6 +120,7 @@ class SyncService : Service() {
                     }
                 }
                 if (state.connectionState == ConnectionState.CONNECTED &&
+                    !latestPaused &&
                     latestEnabledShares.isNotEmpty() &&
                     !fileExplorerServer.isRunning
                 ) {
@@ -168,7 +173,7 @@ class SyncService : Service() {
                     val current = config.current()
                     val nextPaused = !current.paused
                     config.setPaused(nextPaused)
-                    DebugEventLog.log("SVC", if (nextPaused) "Sync paused" else "Sync resumed")
+                    DebugEventLog.log("SVC", if (nextPaused) "TailClip paused" else "TailClip resumed")
                 }
             }
 
@@ -255,6 +260,7 @@ class SyncService : Service() {
             serviceScope.launch {
                 val snap = config.current()
                 latestToken = snap.token
+                latestPaused = snap.paused
                 latestEnabledShares = shareConfigStore.enabledShares()
                 TransferTracker.updateFromConfig(snap)
                 scheduleReconcileFileExplorerServer()
@@ -276,7 +282,7 @@ class SyncService : Service() {
     private fun reconcileFileExplorerServer() {
         synchronized(fsLifecycleLock) {
             val shares = latestEnabledShares
-            val shouldRun = isSyncActive.get() && shares.isNotEmpty() && latestToken.isNotBlank()
+            val shouldRun = isSyncActive.get() && !latestPaused && shares.isNotEmpty() && latestToken.isNotBlank()
             if (!shouldRun) {
                 fileExplorerServer.stop()
                 syncClient.updateFsServerInfo(null)

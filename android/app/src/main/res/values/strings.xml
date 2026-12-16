@@ -30,8 +30,8 @@
     <!-- Sync & Pairing Hero Card -->
     <string name="send_clipboard_now">Send Clipboard Now</string>
     <string name="send_clip">Send Clip</string>
-    <string name="pause_sync">Pause</string>
-    <string name="resume_sync">Resume</string>
+    <string name="pause_sync">Pause TailClip</string>
+    <string name="resume_sync">Resume TailClip</string>
     <string name="connect_sync">Connect</string>
     <string name="disconnect_sync">Disconnect</string>
     <string name="stop_service">Disconnect</string>
@@ -93,6 +93,7 @@
     <string name="fs_mode_ro">Read-Only</string>
     <string name="fs_mode_rw">Read-Write</string>
     <string name="fs_add_custom_folder">+ Add Custom Folder</string>
+    <string name="fs_custom_folder_hint">Other folders (like a Downloads subfolder) can be added via + Add Custom Folder.</string>
     <string name="fs_remove_folder">Remove</string>
     <string name="fs_folder_granted_toast">Shared %1$s (%2$s)</string>
     <string name="fs_folder_removed_toast">Removed %1$s</string>
