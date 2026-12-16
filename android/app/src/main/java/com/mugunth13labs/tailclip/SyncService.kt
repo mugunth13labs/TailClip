@@ -21,6 +21,12 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import com.mugunth13labs.tailclip.fs.FileExplorerServer
+import com.mugunth13labs.tailclip.fs.FsServerInfo
+import com.mugunth13labs.tailclip.fs.SafShareBackend
+import com.mugunth13labs.tailclip.fs.SafShareStore
+import com.mugunth13labs.tailclip.fs.ShareConfigStore
+import com.mugunth13labs.tailclip.fs.ShareEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,13 +41,23 @@ class SyncService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var config: TailClipConfig
+    private lateinit var shareConfigStore: ShareConfigStore
+    private lateinit var safShareStore: SafShareStore
+    private lateinit var fileExplorerServer: FileExplorerServer
     private lateinit var mediaSaver: MediaSaver
     private lateinit var syncClient: SyncClient
     private lateinit var notificationManager: NotificationManager
 
     private val isForegroundStarted = AtomicBoolean(false)
     private val isSyncActive = AtomicBoolean(false)
+    private val fsLifecycleLock = Any()
     private val uploadQueue = Channel<OutboundClip>(Channel.UNLIMITED)
+
+    @Volatile
+    private var latestEnabledShares: List<ShareEntry> = emptyList()
+
+    @Volatile
+    private var latestToken: String = ""
 
     private var lastPersistentStatusKey: String? = null
     private var lastActiveBatchId: Long = -1L
@@ -53,6 +69,12 @@ class SyncService : Service() {
     override fun onCreate() {
         super.onCreate()
         config = TailClipConfig(this)
+        shareConfigStore = ShareConfigStore(this)
+        safShareStore = SafShareStore(SafShareBackend(this) { latestEnabledShares })
+        fileExplorerServer = FileExplorerServer(
+            store = safShareStore,
+            tokenProvider = { latestToken }
+        )
         mediaSaver = MediaSaver(this)
         syncClient = SyncClient(this, mediaSaver)
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -61,16 +83,26 @@ class SyncService : Service() {
 
         serviceScope.launch {
             config.configFlow.collectLatest { snapshot ->
+                latestToken = snapshot.token
                 TransferTracker.updateFromConfig(snapshot)
                 if (isSyncActive.get()) {
                     syncClient.updateConfig(snapshot)
                 }
+                scheduleReconcileFileExplorerServer()
                 runCatching {
                     TileService.requestListeningState(
                         this@SyncService,
                         ComponentName(this@SyncService, QuickTileService::class.java)
                     )
                 }
+            }
+        }
+
+        serviceScope.launch {
+            shareConfigStore.enabledSharesFlow.collectLatest { enabledShares ->
+                latestEnabledShares = enabledShares
+                safShareStore.clearCache()
+                scheduleReconcileFileExplorerServer()
             }
         }
 
@@ -82,6 +114,12 @@ class SyncService : Service() {
                         lastPersistentStatusKey = statusKey
                         notificationManager.notify(NOTIF_SERVICE_ID, buildPersistentNotification(state))
                     }
+                }
+                if (state.connectionState == ConnectionState.CONNECTED &&
+                    latestEnabledShares.isNotEmpty() &&
+                    !fileExplorerServer.isRunning
+                ) {
+                    scheduleReconcileFileExplorerServer()
                 }
 
                 handleTransferBatchNotification(state.transferBatch)
@@ -186,6 +224,10 @@ class SyncService : Service() {
         TransferTracker.setServiceRunning(false)
         TransferTracker.clearTransferBatch()
         notificationManager.cancel(NOTIF_TRANSFER_PROGRESS_ID)
+        synchronized(fsLifecycleLock) {
+            fileExplorerServer.stop()
+        }
+        syncClient.updateFsServerInfo(null)
         syncClient.stop()
         uploadQueue.close()
         serviceScope.cancel()
@@ -212,12 +254,46 @@ class SyncService : Service() {
         if (isSyncActive.compareAndSet(false, true)) {
             serviceScope.launch {
                 val snap = config.current()
+                latestToken = snap.token
+                latestEnabledShares = shareConfigStore.enabledShares()
                 TransferTracker.updateFromConfig(snap)
+                scheduleReconcileFileExplorerServer()
                 if (snap.isPaired) {
                     syncClient.start(snap)
                 } else {
                     TransferTracker.setConnectionState(ConnectionState.NOT_PAIRED)
                 }
+            }
+        }
+    }
+
+    private fun scheduleReconcileFileExplorerServer() {
+        serviceScope.launch(Dispatchers.IO) {
+            reconcileFileExplorerServer()
+        }
+    }
+
+    private fun reconcileFileExplorerServer() {
+        synchronized(fsLifecycleLock) {
+            val shares = latestEnabledShares
+            val shouldRun = isSyncActive.get() && shares.isNotEmpty() && latestToken.isNotBlank()
+            if (!shouldRun) {
+                fileExplorerServer.stop()
+                syncClient.updateFsServerInfo(null)
+                return
+            }
+
+            val endpoint = runCatching { fileExplorerServer.start() }.getOrNull()
+            if (endpoint != null) {
+                syncClient.updateFsServerInfo(
+                    FsServerInfo(
+                        host = endpoint.host,
+                        port = endpoint.port,
+                        shares = shares
+                    )
+                )
+            } else {
+                syncClient.updateFsServerInfo(null)
             }
         }
     }
@@ -229,6 +305,10 @@ class SyncService : Service() {
         TransferTracker.setServiceRunning(false)
         TransferTracker.clearTransferBatch()
         notificationManager.cancel(NOTIF_TRANSFER_PROGRESS_ID)
+        synchronized(fsLifecycleLock) {
+            fileExplorerServer.stop()
+        }
+        syncClient.updateFsServerInfo(null)
         syncClient.stop()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         if (stopStartId != null) {

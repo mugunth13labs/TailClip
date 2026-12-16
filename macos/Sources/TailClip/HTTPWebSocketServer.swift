@@ -105,6 +105,8 @@ final class HTTPWebSocketServer: @unchecked Sendable {
         let id: UUID
         var name: String
         var freeBytes: UInt64?
+        var capabilities: [String]?
+        var fsServer: RemoteFSServerInfo?
         let connectedAt: Date
         var lastActivityAt: Date
         var lastPingSentAt: Date
@@ -121,8 +123,59 @@ final class HTTPWebSocketServer: @unchecked Sendable {
         }
 
         var info: ConnectedClientInfo {
-            ConnectedClientInfo(id: id, name: name, freeBytes: freeBytes, connectedAt: connectedAt)
+            ConnectedClientInfo(
+                id: id,
+                name: name,
+                freeBytes: freeBytes,
+                connectedAt: connectedAt,
+                capabilities: capabilities,
+                fsServer: fsServer
+            )
         }
+    }
+
+    struct ParsedDeviceInfo: Sendable, Equatable {
+        let freeBytes: UInt64?
+        let capabilities: [String]?
+        let fsServer: RemoteFSServerInfo?
+    }
+
+    static func parseDeviceInfoPayload(_ data: Data) -> ParsedDeviceInfo? {
+        guard let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+              (json["type"] as? String) == "device_info" else {
+            return nil
+        }
+
+        let freeBytes: UInt64?
+        if let num = json["free_bytes"] as? NSNumber {
+            freeBytes = num.int64Value >= 0 ? num.uint64Value : nil
+        } else {
+            freeBytes = nil
+        }
+
+        let capabilities: [String]?
+        if let rawCaps = json["capabilities"] as? [String] {
+            capabilities = rawCaps
+        } else {
+            capabilities = nil
+        }
+
+        let fsServer: RemoteFSServerInfo?
+        if let rawFS = json["fs_server"] as? [String: Any],
+           let fsData = try? JSONSerialization.data(withJSONObject: rawFS, options: []),
+           let decodedFS = try? JSONDecoder().decode(RemoteFSServerInfo.self, from: fsData),
+           !decodedFS.host.isEmpty,
+           decodedFS.port > 0 {
+            fsServer = decodedFS
+        } else {
+            fsServer = nil
+        }
+
+        return ParsedDeviceInfo(
+            freeBytes: freeBytes,
+            capabilities: capabilities,
+            fsServer: fsServer
+        )
     }
 
     private struct ParsedHTTPRequest {
@@ -1052,14 +1105,11 @@ final class HTTPWebSocketServer: @unchecked Sendable {
 
         switch type {
         case "device_info":
-            let freeBytes: UInt64?
-            if let num = json["free_bytes"] as? NSNumber {
-                freeBytes = num.int64Value >= 0 ? num.uint64Value : nil
-            } else {
-                freeBytes = nil
-            }
+            guard let parsed = Self.parseDeviceInfoPayload(data) else { return }
             lock.lock()
-            session.freeBytes = freeBytes
+            session.freeBytes = parsed.freeBytes
+            session.capabilities = parsed.capabilities
+            session.fsServer = parsed.fsServer
             lock.unlock()
             eventHandler?.serverDidUpdateClients(connectedClients())
 

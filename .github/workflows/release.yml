@@ -2,11 +2,11 @@ name: Release Assets
 
 on:
   release:
-    types: [published]
+    types: [published, prereleased]
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to attach assets to (e.g. v1.2)'
+        description: 'Release tag to attach assets to (e.g. v2.0.0-dev.1)'
         required: true
         type: string
 
@@ -65,6 +65,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Run macOS Swift tests
+        id: macos-tests
+        run: |
+          cd macos && swift test
+
       - name: Build TailClip.dmg
         run: |
           ./scripts/build-dmg.sh
@@ -75,3 +80,35 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
           gh release upload "$RELEASE_TAG" build/TailClip.dmg --clobber
+
+  plugin-file-explorer:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: plugins/file-explorer/go.mod
+
+      - name: Run file-explorer plugin tests
+        run: |
+          cd plugins/file-explorer && go test -v ./...
+
+      - name: Build file-explorer plugin and registry
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          ./scripts/build-plugin-fs.sh --tag "$RELEASE_TAG"
+
+      - name: Upload plugin assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            build/tailclip-plugin-file-explorer-macos.tar.gz \
+            build/tailclip-plugin-file-explorer-macos.tar.gz.sha256 \
+            build/plugins-registry.json \
+            --clobber

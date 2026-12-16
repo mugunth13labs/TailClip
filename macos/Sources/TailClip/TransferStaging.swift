@@ -5,19 +5,37 @@ struct ConnectedClientInfo: Codable, Sendable, Equatable, Identifiable {
     let name: String
     let freeBytes: UInt64?
     let connectedAt: Date
+    let capabilities: [String]?
+    let fsServer: RemoteFSServerInfo?
 
     enum CodingKeys: String, CodingKey {
         case id
         case name
         case freeBytes = "free_bytes"
         case connectedAt = "connected_at"
+        case capabilities
+        case fsServer = "fs_server"
     }
 
-    init(id: UUID, name: String, freeBytes: UInt64? = nil, connectedAt: Date = Date()) {
+    init(
+        id: UUID,
+        name: String,
+        freeBytes: UInt64? = nil,
+        connectedAt: Date = Date(),
+        capabilities: [String]? = nil,
+        fsServer: RemoteFSServerInfo? = nil
+    ) {
         self.id = id
         self.name = name
         self.freeBytes = freeBytes
         self.connectedAt = connectedAt
+        self.capabilities = capabilities
+        self.fsServer = fsServer
+    }
+
+    var supportsFileExplorer: Bool {
+        guard let fsServer, !fsServer.shares.isEmpty else { return false }
+        return capabilities?.contains("fs-explorer") ?? false
     }
 }
 

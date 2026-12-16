@@ -19,7 +19,9 @@ import okhttp3.RequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import com.mugunth13labs.tailclip.fs.FsServerInfo
 import okio.BufferedSink
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
@@ -85,8 +87,16 @@ class SyncClient(
     @Volatile
     private var activeWebSocket: WebSocket? = null
 
+    @Volatile
+    private var currentFsServerInfo: FsServerInfo? = null
+
     private var reconnectJob: Job? = null
     private var backoffMs: Long = INITIAL_BACKOFF_MS
+
+    fun updateFsServerInfo(fsServer: FsServerInfo?) {
+        currentFsServerInfo = fsServer
+        sendDeviceInfo(activeWebSocket)
+    }
 
     fun start(config: ConfigSnapshot) {
         synchronized(lock) {
@@ -252,7 +262,7 @@ class SyncClient(
     private fun sendDeviceInfo(webSocket: WebSocket? = activeWebSocket) {
         val ws = webSocket ?: return
         val freeBytes = mediaSaver.availableStorageBytes()
-        ws.send(buildDeviceInfoJson(freeBytes))
+        ws.send(buildDeviceInfoJson(freeBytes, currentFsServerInfo))
     }
 
     private suspend fun handleIncomingOffer(
@@ -682,11 +692,37 @@ class SyncClient(
         fun encodeHeaderValue(value: String): String =
             TailClipConfig.percentEncodeUtf8(value)
 
-        fun buildDeviceInfoJson(freeBytes: Long): String {
-            return JSONObject()
+        fun buildDeviceInfoJson(
+            freeBytes: Long,
+            fsServer: FsServerInfo? = null
+        ): String {
+            val activeShares = fsServer?.shares?.filter { it.isActive }.orEmpty()
+            val caps = JSONArray().put("clipboard")
+            val obj = JSONObject()
                 .put("type", "device_info")
                 .put("free_bytes", freeBytes)
-                .toString()
+
+            if (fsServer != null && activeShares.isNotEmpty()) {
+                caps.put("fs-explorer")
+                val sharesArr = JSONArray()
+                for (share in activeShares) {
+                    sharesArr.put(
+                        JSONObject()
+                            .put("id", share.id)
+                            .put("name", share.name)
+                            .put("mode", share.mode.wireValue)
+                    )
+                }
+                obj.put(
+                    "fs_server",
+                    JSONObject()
+                        .put("host", fsServer.host)
+                        .put("port", fsServer.port)
+                        .put("shares", sharesArr)
+                )
+            }
+            obj.put("capabilities", caps)
+            return obj.toString()
         }
 
         fun buildTransferRejectedJson(

@@ -12,6 +12,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var memoryBytes: UInt64?
     private weak var memoryMenuItem: NSMenuItem?
     private var downloadsURL: URL
+    private var plugins: [PluginStatusSummary] = []
+    private var mountStatesByDeviceID: [UUID: PluginMountState] = [:]
+    private var pluginChannel: PluginChannel = .dev
 
     var statusButton: NSStatusBarButton? {
         statusItem.button
@@ -31,6 +34,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var onMenuDidClose: (() -> Void)?
     var onOpenDownloads: (() -> Void)?
     var onQuit: (() -> Void)?
+    var onBrowseDevice: ((UUID) -> Void)?
+    var onUnmountDevice: ((UUID) -> Void)?
+    var onUnmountAllDevices: (() -> Void)?
+    var onInstallPlugin: ((String) -> Void)?
+    var onUpdatePlugin: ((String) -> Void)?
+    var onEnablePlugin: ((String) -> Void)?
+    var onDisablePlugin: ((String) -> Void)?
+    var onUninstallPlugin: ((String) -> Void)?
+    var onCheckPluginUpdates: (() -> Void)?
+    var onSetPluginChannel: ((PluginChannel) -> Void)?
 
     init(
         bindAddress: String?,
@@ -66,6 +79,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         self.isPaused = isPaused
         self.clients = clients
         updateStatusIcon()
+        rebuildMenu()
+    }
+
+    func updatePlugins(
+        _ plugins: [PluginStatusSummary],
+        mounts: [PluginMountState],
+        channel: PluginChannel
+    ) {
+        self.plugins = plugins
+        self.mountStatesByDeviceID = Dictionary(uniqueKeysWithValues: mounts.map { ($0.deviceID, $0) })
+        self.pluginChannel = channel
         rebuildMenu()
     }
 
@@ -132,6 +156,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return nil
     }
 
+    private var isFileExplorerPluginRunning: Bool {
+        plugins.contains { $0.id == "file-explorer" && $0.running }
+    }
+
     private func rebuildMenu() {
         menu.removeAllItems()
 
@@ -176,6 +204,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             emptyItem.isEnabled = false
             menu.addItem(emptyItem)
         } else {
+            let fsPluginRunning = isFileExplorerPluginRunning
             for client in clients {
                 let freeSuffix: String
                 if let free = client.freeBytes {
@@ -187,6 +216,30 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 let item = NSMenuItem(title: "  • \(client.name)\(freeSuffix)", action: nil, keyEquivalent: "")
                 item.isEnabled = false
                 menu.addItem(item)
+
+                let mountState = mountStatesByDeviceID[client.id]
+                let isMounted = mountState?.mounted == true
+                if isMounted || (client.supportsFileExplorer && fsPluginRunning) {
+                    let browseItem = NSMenuItem(
+                        title: "      Browse in Finder",
+                        action: #selector(browseDeviceClicked(_:)),
+                        keyEquivalent: ""
+                    )
+                    browseItem.target = self
+                    browseItem.representedObject = client.id
+                    menu.addItem(browseItem)
+
+                    if isMounted {
+                        let unmountItem = NSMenuItem(
+                            title: "      Unmount",
+                            action: #selector(unmountDeviceClicked(_:)),
+                            keyEquivalent: ""
+                        )
+                        unmountItem.target = self
+                        unmountItem.representedObject = client.id
+                        menu.addItem(unmountItem)
+                    }
+                }
             }
         }
 
@@ -206,11 +259,145 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         downloadsItem.target = self
         menu.addItem(downloadsItem)
 
+        let pluginsItem = NSMenuItem(title: "Plugins", action: nil, keyEquivalent: "")
+        pluginsItem.submenu = buildPluginsSubmenu()
+        menu.addItem(pluginsItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "Quit TailClip", action: #selector(quitClicked), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
+    }
+
+    private func buildPluginsSubmenu() -> NSMenu {
+        let submenu = NSMenu(title: "Plugins")
+
+        if plugins.isEmpty {
+            let emptyItem = NSMenuItem(title: "No plugins found (Check for Updates)", action: nil, keyEquivalent: "")
+            emptyItem.isEnabled = false
+            submenu.addItem(emptyItem)
+        } else {
+            for plugin in plugins {
+                let statusBadge: String
+                if !plugin.isInstalled {
+                    statusBadge = "Available"
+                } else if plugin.hasUpdate {
+                    statusBadge = "v\(plugin.installedVersion ?? "") • Update Available"
+                } else if !plugin.enabled {
+                    statusBadge = "v\(plugin.installedVersion ?? "") • Disabled"
+                } else if plugin.running {
+                    statusBadge = "v\(plugin.installedVersion ?? "") • Running"
+                } else {
+                    statusBadge = "v\(plugin.installedVersion ?? "") • Stopped"
+                }
+
+                let pluginItem = NSMenuItem(title: "\(plugin.name) (\(statusBadge))", action: nil, keyEquivalent: "")
+                let pluginMenu = NSMenu(title: plugin.name)
+
+                if !plugin.isInstalled {
+                    let installItem = NSMenuItem(
+                        title: "Install from GitHub",
+                        action: #selector(installPluginClicked(_:)),
+                        keyEquivalent: ""
+                    )
+                    installItem.target = self
+                    installItem.representedObject = plugin.id
+                    pluginMenu.addItem(installItem)
+                } else {
+                    if plugin.hasUpdate, let available = plugin.availableVersion {
+                        let updateItem = NSMenuItem(
+                            title: "Update to v\(available)",
+                            action: #selector(updatePluginClicked(_:)),
+                            keyEquivalent: ""
+                        )
+                        updateItem.target = self
+                        updateItem.representedObject = plugin.id
+                        pluginMenu.addItem(updateItem)
+                    }
+
+                    if plugin.enabled {
+                        let disableItem = NSMenuItem(
+                            title: "Disable",
+                            action: #selector(disablePluginClicked(_:)),
+                            keyEquivalent: ""
+                        )
+                        disableItem.target = self
+                        disableItem.representedObject = plugin.id
+                        pluginMenu.addItem(disableItem)
+                    } else {
+                        let enableItem = NSMenuItem(
+                            title: "Enable",
+                            action: #selector(enablePluginClicked(_:)),
+                            keyEquivalent: ""
+                        )
+                        enableItem.target = self
+                        enableItem.representedObject = plugin.id
+                        pluginMenu.addItem(enableItem)
+                    }
+
+                    if plugin.id == "file-explorer" && !mountStatesByDeviceID.isEmpty {
+                        let unmountAllItem = NSMenuItem(
+                            title: "Unmount All Devices",
+                            action: #selector(unmountAllDevicesClicked),
+                            keyEquivalent: ""
+                        )
+                        unmountAllItem.target = self
+                        pluginMenu.addItem(unmountAllItem)
+                    }
+
+                    pluginMenu.addItem(.separator())
+
+                    let uninstallItem = NSMenuItem(
+                        title: "Uninstall",
+                        action: #selector(uninstallPluginClicked(_:)),
+                        keyEquivalent: ""
+                    )
+                    uninstallItem.target = self
+                    uninstallItem.representedObject = plugin.id
+                    pluginMenu.addItem(uninstallItem)
+                }
+
+                pluginItem.submenu = pluginMenu
+                submenu.addItem(pluginItem)
+            }
+        }
+
+        submenu.addItem(.separator())
+
+        let checkUpdatesItem = NSMenuItem(
+            title: "Check for Plugin Updates",
+            action: #selector(checkPluginUpdatesClicked),
+            keyEquivalent: ""
+        )
+        checkUpdatesItem.target = self
+        submenu.addItem(checkUpdatesItem)
+
+        let channelItem = NSMenuItem(title: "Release Channel", action: nil, keyEquivalent: "")
+        let channelMenu = NSMenu(title: "Release Channel")
+
+        let stableItem = NSMenuItem(
+            title: "Stable",
+            action: #selector(selectStableChannelClicked),
+            keyEquivalent: ""
+        )
+        stableItem.target = self
+        stableItem.state = pluginChannel == .stable ? .on : .off
+        channelMenu.addItem(stableItem)
+
+        let devItem = NSMenuItem(
+            title: "Dev (Pre-releases)",
+            action: #selector(selectDevChannelClicked),
+            keyEquivalent: ""
+        )
+        devItem.target = self
+        devItem.state = pluginChannel == .dev ? .on : .off
+        channelMenu.addItem(devItem)
+
+        channelItem.submenu = channelMenu
+        submenu.addItem(channelItem)
+
+        return submenu
     }
 
     @objc private func togglePauseClicked() {
@@ -227,6 +414,57 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         } else {
             NSWorkspace.shared.open(downloadsURL)
         }
+    }
+
+    @objc private func browseDeviceClicked(_ sender: NSMenuItem) {
+        guard let deviceID = sender.representedObject as? UUID else { return }
+        onBrowseDevice?(deviceID)
+    }
+
+    @objc private func unmountDeviceClicked(_ sender: NSMenuItem) {
+        guard let deviceID = sender.representedObject as? UUID else { return }
+        onUnmountDevice?(deviceID)
+    }
+
+    @objc private func unmountAllDevicesClicked() {
+        onUnmountAllDevices?()
+    }
+
+    @objc private func installPluginClicked(_ sender: NSMenuItem) {
+        guard let pluginID = sender.representedObject as? String else { return }
+        onInstallPlugin?(pluginID)
+    }
+
+    @objc private func updatePluginClicked(_ sender: NSMenuItem) {
+        guard let pluginID = sender.representedObject as? String else { return }
+        onUpdatePlugin?(pluginID)
+    }
+
+    @objc private func enablePluginClicked(_ sender: NSMenuItem) {
+        guard let pluginID = sender.representedObject as? String else { return }
+        onEnablePlugin?(pluginID)
+    }
+
+    @objc private func disablePluginClicked(_ sender: NSMenuItem) {
+        guard let pluginID = sender.representedObject as? String else { return }
+        onDisablePlugin?(pluginID)
+    }
+
+    @objc private func uninstallPluginClicked(_ sender: NSMenuItem) {
+        guard let pluginID = sender.representedObject as? String else { return }
+        onUninstallPlugin?(pluginID)
+    }
+
+    @objc private func checkPluginUpdatesClicked() {
+        onCheckPluginUpdates?()
+    }
+
+    @objc private func selectStableChannelClicked() {
+        onSetPluginChannel?(.stable)
+    }
+
+    @objc private func selectDevChannelClicked() {
+        onSetPluginChannel?(.dev)
     }
 
     @objc private func quitClicked() {

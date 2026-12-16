@@ -110,6 +110,17 @@ TailClip operates with **zero Accessibility Services**, utilizing native Android
 
 ---
 
+## v2 Plugins & Native Finder File Explorer
+
+TailClip v2 adds an optional, GitHub-verified plugin ecosystem — starting with the **File Explorer** plugin for browsing Android folders natively in macOS Finder over Tailscale (zero kernel extensions, zero FUSE).
+
+- **1-Click Install from Menu Bar:** Open the TailClip Menu Bar (`C.`) → **`Plugins ▸ Install File Explorer`** to download, SHA-256 verify, and start the official plugin directly from GitHub Releases (supports `stable` and `dev` channels).
+- **Android SAF Controls (Zero Extra Permissions):** On Android, pick only the folders you want to share via Android's Storage Access Framework (`SAF`) and toggle each share between **`Off`**, **`Read-Only`**, and **`Read-Write`** — no `MANAGE_EXTERNAL_STORAGE` or broad storage permissions required.
+- **Automatic Finder Favorites Sidebar:** Mounted Android devices appear under `~/TailClip/<Device Name>` and are automatically pinned to your **Finder Favorites** sidebar while connected (and cleaned up on unmount/disconnect).
+- **Plugin & Browse CLI:** Manage plugins or jump straight into Finder from your terminal with `tailclip plugin` and `tailclip browse`.
+
+---
+
 ## CLI (`tailclip`)
 
 ```bash
@@ -122,6 +133,15 @@ tailclip pause           # Pause outbound Mac clipboard sync
 tailclip resume          # Resume outbound Mac clipboard sync
 tailclip toggle          # Toggle pause state
 tailclip daemon          # Run foreground LSUIElement agent
+
+# v2 Plugins & Native Finder File Explorer
+tailclip browse [device]                              # Mount & open connected Android device in Finder
+tailclip plugin list                                  # List installed and available GitHub plugins
+tailclip plugin install <id> [--channel stable|dev]   # Install a plugin from GitHub Releases
+tailclip plugin update <id> [--channel stable|dev]    # Update an installed plugin from GitHub Releases
+tailclip plugin enable <id>                           # Enable an installed plugin
+tailclip plugin disable <id>                          # Disable an installed plugin
+tailclip plugin remove <id>                           # Uninstall a plugin
 ```
 
 ---
@@ -146,9 +166,10 @@ Single-port server (`9913`) bound strictly to your host's active Tailscale IPv4 
 ### macOS (Swift, zero third-party dependencies)
 
 ```bash
-./scripts/bundle-app.sh   # Build release binary + build/TailClip.app
-./scripts/build-dmg.sh    # Package build/TailClip.dmg
-cd macos && swift test    # Run unit tests
+./scripts/bundle-app.sh                        # Build release binary + build/TailClip.app
+./scripts/build-dmg.sh                         # Package build/TailClip.dmg
+./scripts/build-plugin-fs.sh --tag v2.0.0-dev.1 # Cross-compile File Explorer plugin + plugins-registry.json
+cd macos && swift test                         # Run unit tests
 ```
 
 ### Android (JDK 17+, Android SDK 35)

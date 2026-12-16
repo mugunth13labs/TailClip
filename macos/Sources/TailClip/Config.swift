@@ -26,6 +26,8 @@ struct TailClipConfig: Codable, Sendable, Equatable {
     var hostName: String
     var paused: Bool
     var lastTargetDeviceName: String?
+    var pluginChannel: PluginChannel
+    var disabledPlugins: [String]
 
     init(
         homeDirectory: URL,
@@ -34,7 +36,9 @@ struct TailClipConfig: Codable, Sendable, Equatable {
         port: UInt16 = 9913,
         hostName: String = TailClipConfig.defaultHostName(),
         paused: Bool = false,
-        lastTargetDeviceName: String? = nil
+        lastTargetDeviceName: String? = nil,
+        pluginChannel: PluginChannel = .dev,
+        disabledPlugins: [String] = []
     ) {
         self.homeDirectory = homeDirectory
         self.downloadsDirectory = downloadsDirectory
@@ -43,6 +47,8 @@ struct TailClipConfig: Codable, Sendable, Equatable {
         self.hostName = hostName
         self.paused = paused
         self.lastTargetDeviceName = lastTargetDeviceName
+        self.pluginChannel = pluginChannel
+        self.disabledPlugins = disabledPlugins
     }
 
     var tokenFileURL: URL {
@@ -55,6 +61,18 @@ struct TailClipConfig: Codable, Sendable, Equatable {
 
     var controlSocketURL: URL {
         homeDirectory.appendingPathComponent("control.sock", isDirectory: false)
+    }
+
+    var pluginsDirectory: URL {
+        homeDirectory.appendingPathComponent("plugins", isDirectory: true)
+    }
+
+    var pluginSocketURL: URL {
+        homeDirectory.appendingPathComponent("plugins.sock", isDirectory: false)
+    }
+
+    func isPluginEnabled(_ id: String) -> Bool {
+        !disabledPlugins.contains(id)
     }
 
     static func defaultHostName() -> String {
@@ -73,6 +91,8 @@ struct TailClipConfig: Codable, Sendable, Equatable {
         var hostName: String?
         var paused: Bool?
         var lastTargetDeviceName: String?
+        var pluginChannel: PluginChannel?
+        var disabledPlugins: [String]?
     }
 
     static func load(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> TailClipConfig {
@@ -108,7 +128,9 @@ struct TailClipConfig: Codable, Sendable, Equatable {
             port: 9913,
             hostName: defaultHostName(),
             paused: false,
-            lastTargetDeviceName: nil
+            lastTargetDeviceName: nil,
+            pluginChannel: .dev,
+            disabledPlugins: []
         )
 
         let configURL = homeDirectory.appendingPathComponent("config.json", isDirectory: false)
@@ -128,6 +150,12 @@ struct TailClipConfig: Codable, Sendable, Equatable {
                 config.paused = persistedPaused
             }
             config.lastTargetDeviceName = persisted.lastTargetDeviceName
+            if let persistedChannel = persisted.pluginChannel {
+                config.pluginChannel = persistedChannel
+            }
+            if let persistedDisabled = persisted.disabledPlugins {
+                config.disabledPlugins = persistedDisabled
+            }
         }
 
         if let rawBind = environment["TAILCLIP_BIND"]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -143,6 +171,11 @@ struct TailClipConfig: Codable, Sendable, Equatable {
             config.port = parsed
         }
 
+        if let rawChannel = environment["TAILCLIP_PLUGIN_CHANNEL"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           let parsedChannel = PluginChannel(rawValue: rawChannel) {
+            config.pluginChannel = parsedChannel
+        }
+
         return config
     }
 
@@ -156,6 +189,15 @@ struct TailClipConfig: Codable, Sendable, Equatable {
             )
         }
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: homeDirectory.path)
+
+        if !fm.fileExists(atPath: pluginsDirectory.path) {
+            try fm.createDirectory(
+                at: pluginsDirectory,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+        }
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: pluginsDirectory.path)
 
         if !fm.fileExists(atPath: downloadsDirectory.path) {
             try fm.createDirectory(at: downloadsDirectory, withIntermediateDirectories: true)

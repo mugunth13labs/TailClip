@@ -83,4 +83,18 @@
     <string name="disconnect_confirm_body">This stops syncing and removes the saved Mac connection. You will need to scan the QR code or enter details manually to reconnect.</string>
     <string name="notif_send_to_mac_button">SendToMac</string>
     <string name="notif_send_to_mac_help">Send your latest copied text over to Mac</string>
+
+    <!-- Finder File Explorer -->
+    <string name="section_file_explorer">FINDER FILE EXPLORER</string>
+    <string name="fs_status_off">Off · Tap a folder mode to share with Finder</string>
+    <string name="fs_status_active_one">Active · 1 folder shared over Tailscale</string>
+    <string name="fs_status_active_many">Active · %1$d folders shared over Tailscale</string>
+    <string name="fs_mode_off">Off</string>
+    <string name="fs_mode_ro">Read-Only</string>
+    <string name="fs_mode_rw">Read-Write</string>
+    <string name="fs_add_custom_folder">+ Add Custom Folder</string>
+    <string name="fs_remove_folder">Remove</string>
+    <string name="fs_folder_granted_toast">Shared %1$s (%2$s)</string>
+    <string name="fs_folder_removed_toast">Removed %1$s</string>
+    <string name="fs_picker_unavailable_toast">Folder picker unavailable on this device</string>
 </resources>

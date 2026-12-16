@@ -13,6 +13,7 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
     private var clipboardMonitor: ClipboardMonitor?
     private var menuBarController: MenuBarController?
     private var popoverController: UnifiedPopoverController?
+    private var pluginManager: PluginManager?
 
     private var sigIntSource: DispatchSourceSignal?
     private var sigTermSource: DispatchSourceSignal?
@@ -99,10 +100,48 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
             try? self.config.ensureDirectories()
             NSWorkspace.shared.open(self.config.downloadsDirectory)
         }
+        menuBar.onBrowseDevice = { [weak self] deviceID in
+            self?.invokeFileExplorerAction("browse_device", deviceID: deviceID)
+        }
+        menuBar.onUnmountDevice = { [weak self] deviceID in
+            self?.invokeFileExplorerAction("unmount_device", deviceID: deviceID)
+        }
+        menuBar.onUnmountAllDevices = { [weak self] in
+            self?.invokeFileExplorerAction("unmount_all", deviceID: nil)
+        }
+        menuBar.onInstallPlugin = { [weak self] pluginID in
+            guard let self else { return }
+            Task { [weak self] in
+                _ = await self?.installOrUpdatePlugin(id: pluginID, channel: nil)
+            }
+        }
+        menuBar.onUpdatePlugin = { [weak self] pluginID in
+            guard let self else { return }
+            Task { [weak self] in
+                _ = await self?.installOrUpdatePlugin(id: pluginID, channel: nil)
+            }
+        }
+        menuBar.onEnablePlugin = { [weak self] pluginID in
+            self?.setPluginEnabled(pluginID, enabled: true)
+        }
+        menuBar.onDisablePlugin = { [weak self] pluginID in
+            self?.setPluginEnabled(pluginID, enabled: false)
+        }
+        menuBar.onUninstallPlugin = { [weak self] pluginID in
+            _ = self?.uninstallPlugin(id: pluginID)
+        }
+        menuBar.onCheckPluginUpdates = { [weak self] in
+            self?.checkForPluginUpdates()
+        }
+        menuBar.onSetPluginChannel = { [weak self] channel in
+            self?.setPluginChannel(channel)
+        }
         menuBar.onQuit = { [weak self] in
             self?.shutdownAndTerminate()
         }
         self.menuBarController = menuBar
+
+        startPluginManager()
 
         let useMockPasteboard = ProcessInfo.processInfo.environment["TAILCLIP_MOCK_PASTEBOARD"] == "1"
         let pasteboard: PasteboardProvider = useMockPasteboard ? MockPasteboardProvider() : SystemPasteboardProvider()
@@ -118,6 +157,7 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         startMemorySampler()
         startControlIPC()
         startNetworking()
+        refreshMenuBar()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -238,6 +278,133 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
             isPaused: config.paused,
             clients: clients
         )
+        let disabled = Set(config.disabledPlugins)
+        let summaries = pluginManager?.pluginSummaries(disabledPlugins: disabled) ?? []
+        let mounts = pluginManager?.allMountStates() ?? []
+        menuBarController?.updatePlugins(summaries, mounts: mounts, channel: config.pluginChannel)
+    }
+
+    // MARK: - Plugins
+
+    private func startPluginManager() {
+        let manager = PluginManager(config: config)
+        manager.onStateChanged = { [weak self] in
+            DispatchQueue.main.async {
+                self?.refreshMenuBar()
+            }
+        }
+        do {
+            try manager.start(disabledPlugins: Set(config.disabledPlugins))
+            self.pluginManager = manager
+            let channel = config.pluginChannel
+            Task.detached {
+                _ = try? await manager.refreshRegistry(channel: channel)
+            }
+        } catch {
+            fputs("Warning: failed to start PluginManager at \(config.pluginSocketURL.path): \(error)\n", stderr)
+        }
+    }
+
+    private func checkForPluginUpdates() {
+        guard let manager = pluginManager else { return }
+        let channel = config.pluginChannel
+        Task.detached { [weak self] in
+            do {
+                _ = try await manager.refreshRegistry(channel: channel)
+            } catch {
+                fputs("Failed to check for plugin updates: \(error)\n", stderr)
+            }
+            DispatchQueue.main.async {
+                self?.refreshMenuBar()
+            }
+        }
+    }
+
+    private func setPluginChannel(_ channel: PluginChannel) {
+        config.pluginChannel = channel
+        try? config.save()
+        refreshMenuBar()
+        checkForPluginUpdates()
+    }
+
+    private func setPluginEnabled(_ id: String, enabled: Bool) {
+        guard PluginInstaller.isValidPluginID(id) else { return }
+        var disabled = Set(config.disabledPlugins)
+        if enabled {
+            disabled.remove(id)
+        } else {
+            disabled.insert(id)
+        }
+        config.disabledPlugins = disabled.sorted()
+        try? config.save()
+        pluginManager?.syncPlugins(disabledPlugins: disabled)
+        refreshMenuBar()
+    }
+
+    private func installOrUpdatePlugin(id: String, channel: PluginChannel?) async -> (ok: Bool, message: String?, error: String?) {
+        guard let manager = pluginManager else {
+            return (false, nil, "plugin_manager_unavailable")
+        }
+        let targetChannel = await MainActor.run { channel ?? config.pluginChannel }
+        let disabled = await MainActor.run { Set(config.disabledPlugins) }
+        do {
+            let record = try await manager.installPlugin(id: id, channel: targetChannel, disabledPlugins: disabled)
+            await MainActor.run {
+                self.refreshMenuBar()
+            }
+            return (true, "Installed \(record.id) v\(record.version) (\(record.channel.rawValue))", nil)
+        } catch {
+            return (false, nil, error.localizedDescription)
+        }
+    }
+
+    private func uninstallPlugin(id: String) -> (ok: Bool, error: String?) {
+        guard let manager = pluginManager else {
+            return (false, "plugin_manager_unavailable")
+        }
+        do {
+            try manager.uninstallPlugin(id: id)
+            var disabled = Set(config.disabledPlugins)
+            disabled.remove(id)
+            config.disabledPlugins = disabled.sorted()
+            try? config.save()
+            refreshMenuBar()
+            return (true, nil)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    private func invokeFileExplorerAction(_ actionID: String, deviceID: UUID?) {
+        guard let manager = pluginManager else { return }
+        Task.detached { [weak self] in
+            let result = await manager.invokeAction(
+                pluginID: "file-explorer",
+                actionID: actionID,
+                deviceID: deviceID
+            )
+            if !result.ok, let err = result.error {
+                fputs("Plugin action '\(actionID)' failed: \(err)\n", stderr)
+            }
+            DispatchQueue.main.async {
+                self?.refreshMenuBar()
+            }
+        }
+    }
+
+    private func resolveBrowseDevice(named query: String?) -> ConnectedClientInfo? {
+        let clients = server?.connectedClients() ?? []
+        if let rawQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines), !rawQuery.isEmpty {
+            if let uuid = UUID(uuidString: rawQuery),
+               let exactID = clients.first(where: { $0.id == uuid }) {
+                return exactID
+            }
+            if let exactName = clients.first(where: { $0.name.caseInsensitiveCompare(rawQuery) == .orderedSame }) {
+                return exactName
+            }
+            return clients.first(where: { $0.name.localizedCaseInsensitiveContains(rawQuery) })
+        }
+        return clients.first(where: { $0.supportsFileExplorer }) ?? clients.first
     }
 
     // MARK: - Pause, Config, Token
@@ -515,14 +682,10 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
     // MARK: - ServerEventHandler
 
     func serverDidUpdateClients(_ clients: [ConnectedClientInfo]) {
+        pluginManager?.updateConnectedClients(clients)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.menuBarController?.updateState(
-                bindAddress: self.currentBindAddress,
-                port: self.effectivePort(),
-                isPaused: self.config.paused,
-                clients: clients
-            )
+            self.refreshMenuBar()
             self.popoverController?.updateConnectedClients(clients)
         }
     }
@@ -562,9 +725,52 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
     // MARK: - ControlIPC
 
     private func handleControlRequest(_ request: ControlRequest) async -> ControlResponse {
-        await MainActor.run {
+        switch request.command {
+        case "plugin_install", "plugin_update":
+            guard let pluginID = request.pluginID, !pluginID.isEmpty else {
+                return await MainActor.run {
+                    buildControlResponse(ok: false, error: "missing_plugin_id")
+                }
+            }
+            let outcome = await installOrUpdatePlugin(id: pluginID, channel: request.channel)
+            return await MainActor.run {
+                buildControlResponse(ok: outcome.ok, message: outcome.message, error: outcome.error)
+            }
+
+        case "browse":
+            let device = await MainActor.run { resolveBrowseDevice(named: request.device) }
+            guard let device else {
+                return await MainActor.run {
+                    buildControlResponse(ok: false, error: "no_matching_device_connected")
+                }
+            }
+            guard let manager = pluginManager else {
+                return await MainActor.run {
+                    buildControlResponse(ok: false, error: "plugin_manager_unavailable")
+                }
+            }
+            let result = await manager.invokeAction(
+                pluginID: "file-explorer",
+                actionID: "browse_device",
+                deviceID: device.id,
+                timeout: 12.0
+            )
+            return await MainActor.run {
+                self.refreshMenuBar()
+                return buildControlResponse(
+                    ok: result.ok,
+                    message: result.ok ? "Browsing \(device.name) in Finder" : nil,
+                    error: result.error
+                )
+            }
+
+        default:
+            break
+        }
+
+        return await MainActor.run {
             switch request.command {
-            case "status":
+            case "status", "plugin_list":
                 return buildControlResponse(ok: true)
 
             case "pair":
@@ -585,6 +791,31 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
                 setPaused(!config.paused)
                 return buildControlResponse(ok: true)
 
+            case "plugin_enable":
+                guard let pluginID = request.pluginID, PluginInstaller.isValidPluginID(pluginID) else {
+                    return buildControlResponse(ok: false, error: "invalid_plugin_id")
+                }
+                setPluginEnabled(pluginID, enabled: true)
+                return buildControlResponse(ok: true, message: "Enabled plugin '\(pluginID)'")
+
+            case "plugin_disable":
+                guard let pluginID = request.pluginID, PluginInstaller.isValidPluginID(pluginID) else {
+                    return buildControlResponse(ok: false, error: "invalid_plugin_id")
+                }
+                setPluginEnabled(pluginID, enabled: false)
+                return buildControlResponse(ok: true, message: "Disabled plugin '\(pluginID)'")
+
+            case "plugin_remove":
+                guard let pluginID = request.pluginID, PluginInstaller.isValidPluginID(pluginID) else {
+                    return buildControlResponse(ok: false, error: "invalid_plugin_id")
+                }
+                let result = uninstallPlugin(id: pluginID)
+                return buildControlResponse(
+                    ok: result.ok,
+                    message: result.ok ? "Removed plugin '\(pluginID)'" : nil,
+                    error: result.error
+                )
+
             case "down":
                 let resp = buildControlResponse(ok: true)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
@@ -598,8 +829,9 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         }
     }
 
-    private func buildControlResponse(ok: Bool, error: String? = nil) -> ControlResponse {
+    private func buildControlResponse(ok: Bool, message: String? = nil, error: String? = nil) -> ControlResponse {
         currentMemoryBytes = ProcessMetrics.memoryFootprintBytes()
+        let disabled = Set(config.disabledPlugins)
         return ControlResponse(
             ok: ok,
             paused: config.paused,
@@ -609,6 +841,9 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
             pairingURI: currentPairingURI(),
             clients: server?.connectedClients() ?? [],
             memoryBytes: currentMemoryBytes,
+            plugins: pluginManager?.pluginSummaries(disabledPlugins: disabled),
+            mounts: pluginManager?.allMountStates(),
+            message: message,
             error: error
         )
     }
@@ -660,6 +895,7 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         clipboardMonitor?.stop()
         networkMonitor?.stop()
         popoverController?.hide()
+        pluginManager?.stop()
         stopHTTPServer()
         controlServer?.stop()
     }

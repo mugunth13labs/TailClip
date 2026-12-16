@@ -369,3 +369,98 @@ Local CLI (`tailclip`) communicates with the running daemon over a Unix domain s
     "error": null
   }
   ```
+
+---
+
+## 11. Capabilities & File Explorer Protocol (`fs-explorer`, v2)
+
+### 11.1 Backwards-Compatible `device_info` Extension
+Android clients MAY include optional `capabilities` and `fs_server` fields in `device_info` WebSocket frames (sent on WS connect and whenever enabled shares or permissions change). Legacy clients omitting these fields remain 100% compatible.
+
+```json
+{
+  "type": "device_info",
+  "free_bytes": 12345678900,
+  "capabilities": ["clipboard", "fs-explorer"],
+  "fs_server": {
+    "host": "100.64.0.42",
+    "port": 49152,
+    "shares": [
+      {"id": "dcim", "name": "DCIM", "mode": "ro"},
+      {"id": "downloads", "name": "Downloads", "mode": "rw"},
+      {"id": "documents", "name": "Documents", "mode": "rw"}
+    ]
+  }
+}
+```
+
+- `capabilities` (`string[]`, optional): Advertised client capabilities. `"fs-explorer"` is included only when at least one share is enabled and `FileExplorerServer` is listening.
+- `fs_server` (`object | null`, optional): Present when `"fs-explorer"` is active; `null` or omitted when disabled.
+  - `host` (`string`): Android device's active Tailscale IPv4 address (`100.64.0.0/10`).
+  - `port` (`integer`): Ephemeral TCP port bound strictly to `host`.
+  - `shares` (`array`): Curated allowlisted roots exposed to macOS Finder:
+    - `id` (`string`): Stable URL-safe identifier (`^[a-z0-9_-]+$`, e.g., `"dcim"`, `"downloads"`, `"documents"`, `"custom_<id>"`).
+    - `name` (`string`): Display folder name in Finder's virtual root (e.g., `"DCIM"`).
+    - `mode` (`string`): Explicit permission mode: `"ro"` (read-only) or `"rw"` (read-write).
+
+### 11.2 Android `FileExplorerServer` HTTP/1.1 Endpoints
+All endpoints bind strictly to Android's Tailscale IPv4 (`100.64.0.0/10`) and require the **same 256-bit Bearer token** (`Authorization: Bearer <64-hex>`) using constant-time comparison (`401 Unauthorized` on failure).
+
+**Path Jailing Invariant:** Every `path`, `from`, and `to` query parameter is a relative POSIX path inside the target share (`""` or `"/"` means share root). Servers MUST reject any path containing `..` segments, backslashes `\`, or NUL bytes with `400 Bad Request` (`{"error":"invalid_path"}`).
+
+**Permission Invariant:** Any mutating request (`PUT /fs/write`, `POST /fs/mkdir`, `DELETE /fs/delete`, `POST /fs/rename`) targeting a share with `mode == "ro"` MUST be rejected with `403 Forbidden` (`{"error":"read_only"}`).
+
+| Method & Path | Query Params | Response / Semantics |
+|---|---|---|
+| `GET /fs/shares` | *(none)* | `200 OK` JSON: `{"shares":[{"id":"dcim","name":"DCIM","mode":"ro"}]}` |
+| `GET /fs/list` | `share`, `path` (default `""`) | `200 OK` JSON: `{"entries":[{"name":"IMG_001.jpg","is_dir":false,"size":2451200,"mtime_ms":1734300000000}]}` |
+| `GET /fs/stat` | `share`, `path` | `200 OK` JSON: `{"name":"IMG_001.jpg","is_dir":false,"size":2451200,"mtime_ms":1734300000000}` (`404` if missing) |
+| `GET /fs/read` | `share`, `path` | Supports `Range: bytes=<start>-<end>` → `206 Partial Content` with `Content-Range: bytes <start>-<end>/<total>`, `Accept-Ranges: bytes`, `Content-Length`. Without `Range` → `200 OK` with exact `Content-Length`. |
+| `PUT /fs/write` | `share`, `path` | Creates/overwrites file (or writes at optional `X-Write-Offset: <uint64>` + optional `X-Truncate: true`). Requires `Content-Length`. Returns `200 OK` `{"ok":true,"size":<bytes>}`. `403` if `ro`. |
+| `POST /fs/mkdir` | `share`, `path` | Creates directory. Returns `200 OK` `{"ok":true}`. `403` if `ro`. |
+| `DELETE /fs/delete` | `share`, `path` | Deletes file or empty directory. Returns `200 OK` `{"ok":true}`. `403` if `ro`. |
+| `POST /fs/rename` | `share`, `from`, `to` | Renames/moves within the same share. Returns `200 OK` `{"ok":true}`. `403` if `ro`. |
+
+---
+
+## 12. Local Plugin IPC (`plugins.sock`) & GitHub Registry Schema (v2)
+
+### 12.1 Plugin Directory & Manifest
+Installed plugins live under `<TAILCLIP_HOME>/plugins/<plugin-id>/` (POSIX `0700`) with:
+- `manifest.json`:
+  ```json
+  {
+    "id": "file-explorer",
+    "name": "File Explorer",
+    "version": "0.1.0",
+    "executable": "tailclip-plugin-fs",
+    "capabilities": ["fs-explorer"],
+    "menu_actions": [
+      {"id": "browse_device", "title": "Browse in Finder", "scope": "per_device"},
+      {"id": "unmount_device", "title": "Unmount", "scope": "per_device"},
+      {"id": "unmount_all", "title": "Unmount All Devices", "scope": "global"}
+    ]
+  }
+  ```
+- `install.json`: Written by `PluginInstaller`, recording `id`, `version`, `channel`, `installed_at`, `asset_url`, and `binary_sha256` (verified before every spawn).
+
+### 12.2 Local Plugin IPC (`<TAILCLIP_HOME>/plugins.sock`, POSIX `0600`)
+Bidirectional newline-delimited (`\n`) UTF-8 JSON frames over a Unix domain stream socket. Spawned plugins receive environment variables: `TAILCLIP_PLUGIN_SOCK`, `TAILCLIP_HOME`, `TAILCLIP_TOKEN_PATH`.
+
+- **Plugin → Core:**
+  - `{"type":"register","plugin_id":"file-explorer","version":"0.1.0"}`
+  - `{"type":"status_update","plugin_id":"file-explorer","device_id":"<uuid>","device_name":"Pixel 9","mounted":true,"mount_path":"/Users/me/TailClip/Pixel 9"}`
+  - `{"type":"action_result","request_id":"<uuid>","ok":true,"error":null}`
+- **Core → Plugin:**
+  - `{"type":"device_connected","device":{"id":"<uuid>","name":"Pixel 9","free_bytes":123456,"capabilities":["clipboard","fs-explorer"],"fs_server":{"host":"100.64.0.42","port":49152,"shares":[...]}}}`
+  - `{"type":"device_updated","device":{...}}`
+  - `{"type":"device_disconnected","device_id":"<uuid>"}`
+  - `{"type":"invoke_action","request_id":"<uuid>","action_id":"browse_device","device_id":"<uuid>"}`
+  - `{"type":"shutdown"}`
+
+### 12.3 GitHub-Only Plugin Registry (`plugins-registry.json`)
+TailClip installs and updates plugins **exclusively** from `https://github.com/mugunth13labs/TailClip/releases/`:
+- `stable` channel: `https://github.com/mugunth13labs/TailClip/releases/latest/download/plugins-registry.json`
+- `dev` channel: latest release/pre-release via `https://api.github.com/repos/mugunth13labs/TailClip/releases?per_page=10`
+- Every `asset_url` MUST start with `https://github.com/mugunth13labs/TailClip/releases/download/`, redirects MUST stay on GitHub-owned HTTPS hosts, and `sha256` MUST match before extraction.
+

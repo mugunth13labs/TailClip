@@ -18,6 +18,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.service.quicksettings.TileService
 import android.text.TextUtils
@@ -46,6 +47,10 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.mugunth13labs.tailclip.databinding.ActivityMainBinding
 import com.mugunth13labs.tailclip.databinding.LayoutQuickSetupSheetBinding
+import com.mugunth13labs.tailclip.fs.PresetShareSpec
+import com.mugunth13labs.tailclip.fs.ShareConfigStore
+import com.mugunth13labs.tailclip.fs.ShareEntry
+import com.mugunth13labs.tailclip.fs.ShareMode
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -54,8 +59,14 @@ import java.time.format.DateTimeFormatter
 
 class MainActivity : AppCompatActivity() {
 
+    private data class PendingFolderRequest(
+        val preset: PresetShareSpec?,
+        val targetMode: ShareMode
+    )
+
     private lateinit var binding: ActivityMainBinding
     private lateinit var config: TailClipConfig
+    private lateinit var shareConfigStore: ShareConfigStore
 
     private var fieldsPopulated = false
     private var detailsExpanded = false
@@ -63,6 +74,8 @@ class MainActivity : AppCompatActivity() {
     private var tokenRevealed = false
     private var activityExpanded = false
     private var currentToken = ""
+    private var currentShares: List<ShareEntry> = emptyList()
+    private var pendingFolderRequest: PendingFolderRequest? = null
     private var lastConnectionState: ConnectionState? = null
     private var pulseAnimator: ObjectAnimator? = null
 
@@ -71,6 +84,62 @@ class MainActivity : AppCompatActivity() {
 
     private val timeFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
+
+    private val documentTreeLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val pending = pendingFolderRequest
+        pendingFolderRequest = null
+        val treeUri = if (result.resultCode == RESULT_OK) result.data?.data else null
+        if (pending == null || treeUri == null) {
+            return@registerForActivityResult
+        }
+
+        val grantedFlags = (result.data?.flags ?: 0) and
+            (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val persistFlags = if (grantedFlags != 0) {
+            grantedFlags
+        } else {
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        }
+        runCatching {
+            contentResolver.takePersistableUriPermission(treeUri, persistFlags)
+        }
+
+        val entry = if (pending.preset != null) {
+            ShareEntry(
+                id = pending.preset.id,
+                name = pending.preset.name,
+                treeUri = treeUri.toString(),
+                mode = pending.targetMode,
+                isPreset = true,
+                enabled = true
+            )
+        } else {
+            val folderName = extractFolderDisplayName(treeUri)
+            ShareEntry(
+                id = ShareConfigStore.generateCustomShareId(),
+                name = folderName,
+                treeUri = treeUri.toString(),
+                mode = pending.targetMode,
+                isPreset = false,
+                enabled = true
+            )
+        }
+
+        lifecycleScope.launch {
+            shareConfigStore.upsertShare(entry)
+            val modeLabel = getString(
+                if (entry.mode == ShareMode.RW) R.string.fs_mode_rw else R.string.fs_mode_ro
+            )
+            DebugEventLog.log("FS", "Shared ${entry.name} (${entry.mode.wireValue})")
+            Toast.makeText(
+                this@MainActivity,
+                getString(R.string.fs_folder_granted_toast, entry.name, modeLabel),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -91,6 +160,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         config = TailClipConfig(this)
+        shareConfigStore = ShareConfigStore(this)
         setupInsets()
         setupMotionAndScroll()
         setupListeners()
@@ -177,6 +247,7 @@ class MainActivity : AppCompatActivity() {
             binding.scanQrAccordionButton,
             binding.tokenRevealChip,
             binding.tokenCopyChip,
+            binding.addCustomFolderButton,
             binding.activityMoreChip,
             binding.activityClearChip
         ).forEach { OneUiMotion.attachSpringPress(it) }
@@ -322,6 +393,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.addCustomFolderButton.setOnClickListener {
+            launchDocumentTreePicker(preset = null, targetMode = ShareMode.RW)
+        }
+
         binding.activityMoreChip.setOnClickListener {
             activityExpanded = !activityExpanded
             binding.activityMoreChip.text = getString(
@@ -353,6 +428,12 @@ class MainActivity : AppCompatActivity() {
                             fieldsPopulated = false
                         }
                         updateTokenFieldVisibility()
+                    }
+                }
+                launch {
+                    shareConfigStore.sharesFlow.collectLatest { shares ->
+                        currentShares = shares
+                        renderFileExplorerShares(shares)
                     }
                 }
                 launch {
@@ -490,6 +571,292 @@ class MainActivity : AppCompatActivity() {
         }
         binding.connectionBody.visibility = if (expanded) View.VISIBLE else View.GONE
         OneUiMotion.animateChevron(binding.connectionChevron, expanded, animate)
+    }
+
+    private fun renderFileExplorerShares(shares: List<ShareEntry>) {
+        val activeCount = shares.count { it.isActive }
+        val dotColor = ContextCompat.getColor(
+            this,
+            if (activeCount > 0) R.color.dot_green else R.color.switch_track_off
+        )
+        binding.fsStatusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
+        binding.fsStatusSummaryText.text = when (activeCount) {
+            0 -> getString(R.string.fs_status_off)
+            1 -> getString(R.string.fs_status_active_one)
+            else -> getString(R.string.fs_status_active_many, activeCount)
+        }
+
+        val container = binding.fsSharesListContainer
+        container.removeAllViews()
+
+        val sharesById = shares.associateBy { it.id }
+        val dividerColor = ContextCompat.getColor(this, R.color.divider)
+
+        var rowCount = 0
+        for (preset in ShareConfigStore.PRESETS) {
+            if (rowCount > 0) {
+                container.addView(createInsetDivider(dividerColor))
+            }
+            val existing = sharesById[preset.id]
+            val activeMode = if (existing?.isActive == true) existing.mode else null
+            container.addView(
+                buildShareRow(
+                    title = preset.name,
+                    activeMode = activeMode,
+                    isCustom = false,
+                    onSelectMode = { targetMode ->
+                        handlePresetModeSelection(preset, existing, targetMode)
+                    },
+                    onRemove = null
+                )
+            )
+            rowCount++
+        }
+
+        val customShares = shares.filter { !it.isPreset }
+        for (custom in customShares) {
+            if (rowCount > 0) {
+                container.addView(createInsetDivider(dividerColor))
+            }
+            val activeMode = if (custom.isActive) custom.mode else null
+            container.addView(
+                buildShareRow(
+                    title = custom.name,
+                    activeMode = activeMode,
+                    isCustom = true,
+                    onSelectMode = { targetMode ->
+                        handleCustomModeSelection(custom, targetMode)
+                    },
+                    onRemove = {
+                        removeCustomShare(custom)
+                    }
+                )
+            )
+            rowCount++
+        }
+    }
+
+    private fun buildShareRow(
+        title: String,
+        activeMode: ShareMode?,
+        isCustom: Boolean,
+        onSelectMode: (ShareMode?) -> Unit,
+        onRemove: (() -> Unit)?
+    ): View {
+        val primaryText = ContextCompat.getColor(this, R.color.text_primary)
+        val secondaryText = ContextCompat.getColor(this, R.color.text_secondary)
+        val selectedText = ContextCompat.getColor(this, R.color.btn_primary_text)
+        val dangerText = ContextCompat.getColor(this, R.color.dot_red)
+
+        val row = LinearLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dpToPx(12f), 0, dpToPx(12f))
+        }
+
+        val topLine = LinearLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val titleView = TextView(this).apply {
+            text = title
+            setTextColor(primaryText)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            )
+        }
+        topLine.addView(titleView)
+
+        if (isCustom && onRemove != null) {
+            val removeChip = TextView(this).apply {
+                text = getString(R.string.fs_remove_folder)
+                setTextColor(dangerText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTypeface(null, Typeface.BOLD)
+                setBackgroundResource(R.drawable.bg_pill_danger)
+                isClickable = true
+                isFocusable = true
+                setPadding(dpToPx(10f), dpToPx(4f), dpToPx(10f), dpToPx(4f))
+                setOnClickListener { onRemove() }
+            }
+            OneUiMotion.attachSpringPress(removeChip)
+            topLine.addView(removeChip)
+        }
+
+        val segmentContainer = LinearLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dpToPx(8f)
+            }
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundResource(R.drawable.bg_oneui_subcard)
+            setPadding(dpToPx(3f), dpToPx(3f), dpToPx(3f), dpToPx(3f))
+        }
+
+        val modes: List<Pair<ShareMode?, String>> = listOf(
+            null to getString(R.string.fs_mode_off),
+            ShareMode.RO to getString(R.string.fs_mode_ro),
+            ShareMode.RW to getString(R.string.fs_mode_rw)
+        )
+        for ((mode, label) in modes) {
+            val selected = activeMode == mode
+            val pill = TextView(this).apply {
+                text = label
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (selected) selectedText else secondaryText)
+                if (selected) {
+                    setBackgroundResource(R.drawable.bg_pill_primary)
+                } else {
+                    background = null
+                }
+                isClickable = true
+                isFocusable = true
+                setPadding(dpToPx(8f), dpToPx(7f), dpToPx(8f), dpToPx(7f))
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
+                setOnClickListener {
+                    if (activeMode != mode) {
+                        onSelectMode(mode)
+                    }
+                }
+            }
+            segmentContainer.addView(pill)
+        }
+
+        row.addView(topLine)
+        row.addView(segmentContainer)
+        return row
+    }
+
+    private fun createInsetDivider(color: Int): View {
+        return View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                1
+            )
+            setBackgroundColor(color)
+        }
+    }
+
+    private fun handlePresetModeSelection(
+        preset: PresetShareSpec,
+        existing: ShareEntry?,
+        targetMode: ShareMode?
+    ) {
+        if (targetMode == null) {
+            lifecycleScope.launch {
+                shareConfigStore.setShareEnabled(preset.id, enabled = false)
+                DebugEventLog.log("FS", "Disabled ${preset.name}")
+            }
+            return
+        }
+
+        val uriStr = existing?.treeUri.orEmpty()
+        val hasPerm = uriStr.isNotBlank() &&
+            hasPersistedUriPermission(Uri.parse(uriStr), requireWrite = targetMode == ShareMode.RW)
+        if (hasPerm) {
+            lifecycleScope.launch {
+                shareConfigStore.setShareMode(preset.id, targetMode, enabled = true)
+                DebugEventLog.log("FS", "Updated ${preset.name} to ${targetMode.wireValue}")
+            }
+        } else {
+            launchDocumentTreePicker(preset = preset, targetMode = targetMode)
+        }
+    }
+
+    private fun handleCustomModeSelection(share: ShareEntry, targetMode: ShareMode?) {
+        lifecycleScope.launch {
+            if (targetMode == null) {
+                shareConfigStore.setShareEnabled(share.id, enabled = false)
+                DebugEventLog.log("FS", "Disabled ${share.name}")
+            } else {
+                shareConfigStore.setShareMode(share.id, targetMode, enabled = true)
+                DebugEventLog.log("FS", "Updated ${share.name} to ${targetMode.wireValue}")
+            }
+        }
+    }
+
+    private fun removeCustomShare(share: ShareEntry) {
+        if (share.treeUri.isNotBlank()) {
+            runCatching {
+                contentResolver.releasePersistableUriPermission(
+                    Uri.parse(share.treeUri),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+        }
+        lifecycleScope.launch {
+            shareConfigStore.removeShare(share.id)
+            DebugEventLog.log("FS", "Removed custom folder ${share.name}")
+            Toast.makeText(
+                this@MainActivity,
+                getString(R.string.fs_folder_removed_toast, share.name),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun hasPersistedUriPermission(treeUri: Uri, requireWrite: Boolean): Boolean {
+        return contentResolver.persistedUriPermissions.any { perm ->
+            perm.uri == treeUri && perm.isReadPermission && (!requireWrite || perm.isWritePermission)
+        }
+    }
+
+    private fun launchDocumentTreePicker(preset: PresetShareSpec?, targetMode: ShareMode) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+            if (preset != null) {
+                val initialUri = DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents",
+                    "primary:${preset.initialSubpath}"
+                )
+                putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
+            }
+        }
+        pendingFolderRequest = PendingFolderRequest(preset = preset, targetMode = targetMode)
+        runCatching {
+            documentTreeLauncher.launch(intent)
+        }.onFailure {
+            pendingFolderRequest = null
+            Toast.makeText(
+                this,
+                getString(R.string.fs_picker_unavailable_toast),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun extractFolderDisplayName(treeUri: Uri): String {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull().orEmpty()
+        val afterColon = docId.substringAfter(':', docId)
+        val leaf = afterColon.trimEnd('/').substringAfterLast('/').trim()
+        return leaf.ifEmpty { "Folder" }
     }
 
     private fun renderActivityEntries(entries: List<DebugLogEntry>) {

@@ -33,10 +33,30 @@ enum ControlIPCError: Error, LocalizedError {
 struct ControlRequest: Codable, Sendable, Equatable {
     let command: String
     let rotate: Bool?
+    let pluginID: String?
+    let device: String?
+    let channel: PluginChannel?
 
-    init(command: String, rotate: Bool? = nil) {
+    enum CodingKeys: String, CodingKey {
+        case command
+        case rotate
+        case pluginID = "plugin_id"
+        case device
+        case channel
+    }
+
+    init(
+        command: String,
+        rotate: Bool? = nil,
+        pluginID: String? = nil,
+        device: String? = nil,
+        channel: PluginChannel? = nil
+    ) {
         self.command = command
         self.rotate = rotate
+        self.pluginID = pluginID
+        self.device = device
+        self.channel = channel
     }
 }
 
@@ -49,6 +69,9 @@ struct ControlResponse: Codable, Sendable, Equatable {
     let pairingURI: String?
     let clients: [ConnectedClientInfo]
     let memoryBytes: UInt64?
+    let plugins: [PluginStatusSummary]?
+    let mounts: [PluginMountState]?
+    let message: String?
     let error: String?
 
     enum CodingKeys: String, CodingKey {
@@ -60,6 +83,9 @@ struct ControlResponse: Codable, Sendable, Equatable {
         case pairingURI = "pairing_uri"
         case clients
         case memoryBytes = "memory_bytes"
+        case plugins
+        case mounts
+        case message
         case error
     }
 
@@ -72,6 +98,9 @@ struct ControlResponse: Codable, Sendable, Equatable {
         pairingURI: String? = nil,
         clients: [ConnectedClientInfo] = [],
         memoryBytes: UInt64? = nil,
+        plugins: [PluginStatusSummary]? = nil,
+        mounts: [PluginMountState]? = nil,
+        message: String? = nil,
         error: String? = nil
     ) {
         self.ok = ok
@@ -82,6 +111,9 @@ struct ControlResponse: Codable, Sendable, Equatable {
         self.pairingURI = pairingURI
         self.clients = clients
         self.memoryBytes = memoryBytes
+        self.plugins = plugins
+        self.mounts = mounts
+        self.message = message
         self.error = error
     }
 }

@@ -1,0 +1,12 @@
+{
+  "id": "file-explorer",
+  "name": "File Explorer",
+  "version": "0.1.0",
+  "executable": "tailclip-plugin-fs",
+  "capabilities": ["fs-explorer"],
+  "menu_actions": [
+    {"id": "browse_device", "title": "Browse in Finder", "scope": "per_device"},
+    {"id": "unmount_device", "title": "Unmount", "scope": "per_device"},
+    {"id": "unmount_all", "title": "Unmount All Devices", "scope": "global"}
+  ]
+}
