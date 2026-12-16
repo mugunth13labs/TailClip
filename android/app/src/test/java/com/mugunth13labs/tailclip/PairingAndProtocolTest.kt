@@ -274,4 +274,99 @@ class PairingAndProtocolTest {
         TransferTracker.clearTransferBatch()
         assertNull(TransferTracker.state.value.transferBatch)
     }
+
+    @Test
+    fun transferTracker_subsequentTransferStartsFreshBatch() {
+        TransferTracker.clearTransferBatch()
+
+        TransferTracker.startTransfer("f1", TransferDirection.DOWNLOAD, "first.pdf", 100L, "application/pdf", trackInBatch = true)
+        val firstBatchId = TransferTracker.state.value.transferBatch!!.batchId
+        assertTrue(TransferTracker.state.value.transferBatch!!.isActive)
+
+        TransferTracker.finishTransfer("f1", TransferDirection.DOWNLOAD, "first.pdf", true, "Saved")
+        assertFalse(TransferTracker.state.value.transferBatch!!.isActive)
+        assertEquals(1, TransferTracker.state.value.transferBatch!!.completedCount)
+
+        // Next file arrives without clearing the completed batch: must start a fresh active batch
+        TransferTracker.startTransfer("f2", TransferDirection.DOWNLOAD, "second.pdf", 200L, "application/pdf", trackInBatch = true)
+        val secondBatch = TransferTracker.state.value.transferBatch!!
+        assertTrue(secondBatch.batchId > firstBatchId)
+        assertTrue(secondBatch.isActive)
+        assertEquals(1, secondBatch.totalCount)
+        assertEquals(0, secondBatch.completedCount)
+        assertEquals("second.pdf", secondBatch.currentFilename)
+
+        TransferTracker.finishTransfer("f2", TransferDirection.DOWNLOAD, "second.pdf", true, "Saved")
+        val finishedSecond = TransferTracker.state.value.transferBatch!!
+        assertFalse(finishedSecond.isActive)
+        assertEquals(1, finishedSecond.completedCount)
+        assertEquals(1, finishedSecond.totalCount)
+
+        TransferTracker.clearTransferBatch()
+    }
+
+    @Test
+    fun transferTracker_concurrentMultiFileDownloadGrowsTotalCount() {
+        TransferTracker.clearTransferBatch()
+
+        TransferTracker.startTransfer("d1", TransferDirection.DOWNLOAD, "a.pdf", 100L, "application/pdf", trackInBatch = true)
+        TransferTracker.startTransfer("d2", TransferDirection.DOWNLOAD, "b.pdf", 200L, "application/pdf", trackInBatch = true)
+        TransferTracker.startTransfer("d3", TransferDirection.DOWNLOAD, "c.pdf", 300L, "application/pdf", trackInBatch = true)
+
+        val midBatch = TransferTracker.state.value.transferBatch!!
+        assertEquals(3, midBatch.totalCount)
+        assertTrue(midBatch.isActive)
+
+        TransferTracker.finishTransfer("d1", TransferDirection.DOWNLOAD, "a.pdf", true, "Saved")
+        assertTrue(TransferTracker.state.value.transferBatch!!.isActive)
+        assertEquals(1, TransferTracker.state.value.transferBatch!!.completedCount)
+
+        TransferTracker.finishTransfer("d2", TransferDirection.DOWNLOAD, "b.pdf", true, "Saved")
+        assertTrue(TransferTracker.state.value.transferBatch!!.isActive)
+        assertEquals(2, TransferTracker.state.value.transferBatch!!.completedCount)
+
+        TransferTracker.finishTransfer("d3", TransferDirection.DOWNLOAD, "c.pdf", true, "Saved")
+        val doneBatch = TransferTracker.state.value.transferBatch!!
+        assertFalse(doneBatch.isActive)
+        assertEquals(3, doneBatch.completedCount)
+        assertEquals(3, doneBatch.totalCount)
+
+        TransferTracker.clearTransferBatch()
+    }
+
+    @Test
+    fun transferTracker_cancelledTransferCountedAsCancelledNotFailed() {
+        TransferTracker.clearTransferBatch()
+
+        TransferTracker.startTransfer("c1", TransferDirection.DOWNLOAD, "big.zip", 1000L, "application/zip", trackInBatch = true)
+        TransferTracker.cancelTransfer("c1")
+        TransferTracker.finishTransfer("c1", TransferDirection.DOWNLOAD, "big.zip", false, "Cancelled")
+
+        val batch = TransferTracker.state.value.transferBatch!!
+        assertFalse(batch.isActive)
+        assertEquals(1, batch.cancelledCount)
+        assertEquals(0, batch.failedCount)
+        assertEquals(0, batch.completedCount)
+
+        TransferTracker.clearTransferBatch()
+    }
+
+    @Test
+    fun transferTracker_explicitFolderTargetOverridesMimeHeuristic() {
+        TransferTracker.clearTransferBatch()
+
+        // Image file delivered as OfferKind.FILE is saved in Downloads/TailClip
+        TransferTracker.startTransfer(
+            id = "f1",
+            direction = TransferDirection.DOWNLOAD,
+            filename = "photo.png",
+            totalBytes = 500L,
+            mime = "image/png",
+            trackInBatch = true,
+            folderTarget = SavedFolderTarget.DOWNLOADS
+        )
+        assertEquals(SavedFolderTarget.DOWNLOADS, TransferTracker.state.value.transferBatch!!.folderTarget)
+
+        TransferTracker.clearTransferBatch()
+    }
 }

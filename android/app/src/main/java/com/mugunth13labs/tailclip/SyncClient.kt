@@ -301,7 +301,8 @@ class SyncClient(
             filename = offer.filename,
             totalBytes = offer.size,
             mime = offer.mime,
-            trackInBatch = true
+            trackInBatch = true,
+            folderTarget = if (offer.kind == OfferKind.IMAGE) SavedFolderTarget.PICTURES else SavedFolderTarget.DOWNLOADS
         )
         TransferTracker.registerCancellable(offer.id) {
             call.cancel()
