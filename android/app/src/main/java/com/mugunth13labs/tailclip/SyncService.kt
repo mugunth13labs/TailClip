@@ -14,7 +14,9 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.service.quicksettings.TileService
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -40,7 +42,13 @@ class SyncService : Service() {
     private val isForegroundStarted = AtomicBoolean(false)
     private val isSyncActive = AtomicBoolean(false)
     private val uploadQueue = Channel<OutboundClip>(Channel.UNLIMITED)
-    private var lastPostedBatch: TransferBatch? = null
+
+    private var lastPersistentStatusKey: String? = null
+    private var lastActiveBatchId: Long = -1L
+    private var lastCompletedBatchId: Long = -1L
+    private var lastProgressNotifyMs: Long = 0L
+    private var lastProgressPercent: Int = -1
+    private var lastProgressTitle: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -69,22 +77,14 @@ class SyncService : Service() {
         serviceScope.launch {
             TransferTracker.state.collectLatest { state ->
                 if (isForegroundStarted.get()) {
-                    notificationManager.notify(NOTIF_SERVICE_ID, buildPersistentNotification(state))
-                }
-
-                val batch = state.transferBatch
-                if (batch == null) {
-                    lastPostedBatch = null
-                    notificationManager.cancel(NOTIF_TRANSFER_ID)
-                } else {
-                    if (batch != lastPostedBatch) {
-                        lastPostedBatch = batch
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                            ContextCompat.checkSelfPermission(this@SyncService, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-                            notificationManager.notify(NOTIF_TRANSFER_ID, buildTransferNotification(batch))
-                        }
+                    val statusKey = persistentStatusKey(state)
+                    if (statusKey != lastPersistentStatusKey) {
+                        lastPersistentStatusKey = statusKey
+                        notificationManager.notify(NOTIF_SERVICE_ID, buildPersistentNotification(state))
                     }
                 }
+
+                handleTransferBatchNotification(state.transferBatch)
             }
         }
 
@@ -97,6 +97,25 @@ class SyncService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_RESTORE_NOTIFICATION) {
+            if (isSyncActive.get() || isForegroundStarted.get()) {
+                val state = TransferTracker.state.value
+                val notification = buildPersistentNotification(state)
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIF_SERVICE_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+                lastPersistentStatusKey = persistentStatusKey(state)
+                isForegroundStarted.set(true)
+                notificationManager.notify(NOTIF_SERVICE_ID, notification)
+                return START_STICKY
+            }
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
         ensureForeground()
 
         when (intent?.action) {
@@ -163,9 +182,10 @@ class SyncService : Service() {
     override fun onDestroy() {
         isSyncActive.set(false)
         isForegroundStarted.set(false)
+        lastPersistentStatusKey = null
         TransferTracker.setServiceRunning(false)
         TransferTracker.clearTransferBatch()
-        notificationManager.cancel(NOTIF_TRANSFER_ID)
+        notificationManager.cancel(NOTIF_TRANSFER_PROGRESS_ID)
         syncClient.stop()
         uploadQueue.close()
         serviceScope.cancel()
@@ -175,13 +195,15 @@ class SyncService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun ensureForeground() {
-        val notification = buildPersistentNotification(TransferTracker.state.value)
+        val state = TransferTracker.state.value
+        val notification = buildPersistentNotification(state)
         ServiceCompat.startForeground(
             this,
             NOTIF_SERVICE_ID,
             notification,
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         )
+        lastPersistentStatusKey = persistentStatusKey(state)
         isForegroundStarted.set(true)
     }
 
@@ -203,15 +225,85 @@ class SyncService : Service() {
     private fun shutdownService(stopStartId: Int? = null) {
         isSyncActive.set(false)
         isForegroundStarted.set(false)
+        lastPersistentStatusKey = null
         TransferTracker.setServiceRunning(false)
         TransferTracker.clearTransferBatch()
-        notificationManager.cancel(NOTIF_TRANSFER_ID)
+        notificationManager.cancel(NOTIF_TRANSFER_PROGRESS_ID)
         syncClient.stop()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         if (stopStartId != null) {
             stopSelf(stopStartId)
         } else {
             stopSelf()
+        }
+    }
+
+    private fun persistentStatusKey(state: TrackerState): String =
+        "${state.connectionState}|${state.macName}|${state.host}"
+
+    private fun canPostNotifications(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun handleTransferBatchNotification(batch: TransferBatch?) {
+        if (batch == null) {
+            notificationManager.cancel(NOTIF_TRANSFER_PROGRESS_ID)
+            lastActiveBatchId = -1L
+            lastProgressNotifyMs = 0L
+            lastProgressPercent = -1
+            lastProgressTitle = null
+            return
+        }
+
+        if (batch.isActive) {
+            val now = SystemClock.elapsedRealtime()
+            val dirPrefix = if (batch.direction == TransferDirection.UPLOAD) "Sending" else "Receiving"
+            val inProgressIndex = (batch.completedCount + batch.failedCount + batch.cancelledCount + 1)
+                .coerceAtMost(batch.totalCount)
+            val title = if (batch.totalCount > 1) {
+                "$dirPrefix $inProgressIndex of ${batch.totalCount} files"
+            } else {
+                "$dirPrefix ${batch.currentFilename}"
+            }
+
+            val isNewBatch = batch.batchId != lastActiveBatchId
+            val titleChanged = title != lastProgressTitle
+            val intervalElapsed = (now - lastProgressNotifyMs) >= PROGRESS_NOTIFY_INTERVAL_MS
+            val percentChanged = batch.percent != lastProgressPercent
+
+            if (isNewBatch || titleChanged || (intervalElapsed && percentChanged)) {
+                lastActiveBatchId = batch.batchId
+                lastProgressNotifyMs = now
+                lastProgressPercent = batch.percent
+                lastProgressTitle = title
+                if (canPostNotifications()) {
+                    notificationManager.notify(
+                        NOTIF_TRANSFER_PROGRESS_ID,
+                        buildActiveTransferNotification(batch, title)
+                    )
+                }
+            }
+        } else {
+            // Transfer finished: always dismiss the active progress notification immediately
+            notificationManager.cancel(NOTIF_TRANSFER_PROGRESS_ID)
+            lastActiveBatchId = -1L
+            lastProgressNotifyMs = 0L
+            lastProgressPercent = -1
+            lastProgressTitle = null
+
+            if (batch.batchId != lastCompletedBatchId) {
+                lastCompletedBatchId = batch.batchId
+                if (canPostNotifications()) {
+                    notificationManager.notify(
+                        NOTIF_TRANSFER_SUMMARY_ID,
+                        buildCompletedTransferNotification(batch)
+                    )
+                }
+            }
         }
     }
 
@@ -288,13 +380,14 @@ class SyncService : Service() {
         )
 
         val mac = state.macName.ifBlank { state.host.ifBlank { "Mac" } }
-        val statusLine = when (state.connectionState) {
-            ConnectionState.NOT_PAIRED -> "${getString(R.string.app_name)} · ${getString(R.string.status_not_paired)}"
-            ConnectionState.DISCONNECTED -> "${getString(R.string.app_name)} · Disconnected"
-            ConnectionState.CONNECTING -> "${getString(R.string.app_name)} · Connecting to $mac…"
-            ConnectionState.CONNECTED -> "${getString(R.string.app_name)} · Connected to $mac"
-            ConnectionState.PAUSED -> "${getString(R.string.app_name)} · Paused ($mac)"
+        val compactStatus = when (state.connectionState) {
+            ConnectionState.NOT_PAIRED -> getString(R.string.status_not_paired)
+            ConnectionState.DISCONNECTED -> "Disconnected"
+            ConnectionState.CONNECTING -> "Connecting to $mac…"
+            ConnectionState.CONNECTED -> "Connected to $mac"
+            ConnectionState.PAUSED -> "Paused ($mac)"
         }
+        val statusLine = "${getString(R.string.app_name)} · $compactStatus"
 
         val sendClipIntent = PendingIntent.getActivity(
             this,
@@ -310,18 +403,78 @@ class SyncService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val restoreIntent = PendingIntent.getService(
+            this,
+            14,
+            Intent(this, SyncService::class.java).setAction(ACTION_RESTORE_NOTIFICATION),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val helpText = getString(R.string.notif_send_to_mac_help)
+        val contentView = RemoteViews(packageName, R.layout.notification_persistent).apply {
+            setTextViewText(R.id.notif_title, compactStatus)
+            setTextViewText(R.id.notif_subtitle, helpText)
+            setOnClickPendingIntent(R.id.notif_send_button, sendClipIntent)
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_sync)
             .setContentTitle(statusLine)
-            .setContentText(getString(R.string.notif_send_to_mac_help))
+            .setContentText(helpText)
+            .setContentIntent(openAppIntent)
+            .setDeleteIntent(restoreIntent)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(contentView)
+            .setCustomBigContentView(contentView)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .build().apply {
+                flags = flags or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR
+            }
+    }
+
+    private fun buildActiveTransferNotification(batch: TransferBatch, title: String): Notification {
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            20,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val currentMb = batch.bytesTransferred / (1024.0 * 1024.0)
+        val totalMb = batch.totalBytes / (1024.0 * 1024.0)
+        val text = if (batch.totalBytes > 0) {
+            String.format("%.1f / %.1f MB (%d%%)", currentMb, totalMb, batch.percent)
+        } else {
+            "${batch.completedCount}/${batch.totalCount} completed"
+        }
+
+        val cancelIntent = PendingIntent.getService(
+            this,
+            21,
+            Intent(this, SyncService::class.java).setAction(ACTION_CANCEL_TRANSFER),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, MediaSaver.CHANNEL_TRANSFERS)
+            .setSmallIcon(R.drawable.ic_stat_sync)
             .setContentIntent(openAppIntent)
             .setOngoing(true)
+            .setAutoCancel(false)
             .setOnlyAlertOnce(true)
-            .addAction(0, getString(R.string.notif_send_to_mac_button), sendClipIntent)
+            .setSilent(true)
+            .setProgress(100, batch.percent, batch.totalBytes <= 0)
+            .setContentTitle(title)
+            .setContentText(text)
+            .addAction(0, getString(R.string.cancel_transfer), cancelIntent)
             .build()
     }
 
-    private fun buildTransferNotification(batch: TransferBatch): Notification {
+    private fun buildCompletedTransferNotification(batch: TransferBatch): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             20,
@@ -331,100 +484,62 @@ class SyncService : Service() {
 
         val builder = NotificationCompat.Builder(this, MediaSaver.CHANNEL_TRANSFERS)
             .setSmallIcon(R.drawable.ic_stat_sync)
-            .setContentIntent(openAppIntent)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setProgress(0, 0, false)
 
-        val dirPrefix = if (batch.direction == TransferDirection.UPLOAD) "Sending" else "Receiving"
+        val folderLabel = if (batch.folderTarget == SavedFolderTarget.PICTURES) "Pictures/TailClip" else "Downloads/TailClip"
 
-        if (batch.isActive) {
-            builder.setOngoing(true)
-                .setAutoCancel(false)
-                .setOnlyAlertOnce(true)
-                .setProgress(100, batch.percent, batch.totalBytes <= 0)
-
-            val inProgressIndex = (batch.completedCount + batch.failedCount + batch.cancelledCount + 1).coerceAtMost(batch.totalCount)
-            val title = if (batch.totalCount > 1) {
-                "$dirPrefix $inProgressIndex of ${batch.totalCount} files"
+        if (batch.direction == TransferDirection.DOWNLOAD) {
+            val folderParam = if (batch.folderTarget == SavedFolderTarget.PICTURES) "pictures" else "downloads"
+            val openFolderIntent = if (batch.completedCount > 0) {
+                PendingIntent.getActivity(
+                    this,
+                    22,
+                    Intent(this, OpenFolderActivity::class.java).apply {
+                        putExtra(OpenFolderActivity.EXTRA_FOLDER_TARGET, folderParam)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
             } else {
-                "$dirPrefix ${batch.currentFilename}"
+                openAppIntent
             }
+            builder.setContentIntent(openFolderIntent)
 
-            val currentMb = batch.bytesTransferred / (1024.0 * 1024.0)
-            val totalMb = batch.totalBytes / (1024.0 * 1024.0)
-            val text = if (batch.totalBytes > 0) {
-                String.format("%.1f / %.1f MB (%d%%)", currentMb, totalMb, batch.percent)
-            } else {
-                "${batch.completedCount}/${batch.totalCount} completed"
+            when {
+                batch.failedCount == 0 && batch.cancelledCount == 0 -> {
+                    val title = if (batch.totalCount <= 1) "Saved ${batch.currentFilename}" else "Saved ${batch.completedCount} files"
+                    builder.setContentTitle(title).setContentText("Tap to open $folderLabel")
+                }
+                batch.completedCount == 0 && batch.cancelledCount > 0 -> {
+                    builder.setContentTitle("Transfer cancelled").setContentText("No files saved")
+                    builder.setContentIntent(openAppIntent)
+                }
+                batch.completedCount > 0 -> {
+                    builder.setContentTitle("Saved ${batch.completedCount} of ${batch.totalCount} files").setContentText("Tap to open $folderLabel")
+                }
+                else -> {
+                    builder.setContentTitle("Transfer failed").setContentText("No files saved")
+                    builder.setContentIntent(openAppIntent)
+                }
             }
-
-            val cancelIntent = PendingIntent.getService(
-                this,
-                21,
-                Intent(this, SyncService::class.java).setAction(ACTION_CANCEL_TRANSFER),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            builder.setContentTitle(title)
-                .setContentText(text)
-                .addAction(0, getString(R.string.cancel_transfer), cancelIntent)
-
         } else {
-            builder.setOngoing(false)
-                .setAutoCancel(true)
-                .setProgress(0, 0, false)
-
-            val folderLabel = if (batch.folderTarget == SavedFolderTarget.PICTURES) "Pictures/TailClip" else "Downloads/TailClip"
-
-            if (batch.direction == TransferDirection.DOWNLOAD) {
-                val folderParam = if (batch.folderTarget == SavedFolderTarget.PICTURES) "pictures" else "downloads"
-                val openFolderIntent = if (batch.completedCount > 0) {
-                    PendingIntent.getActivity(
-                        this,
-                        22,
-                        Intent(this, OpenFolderActivity::class.java).apply {
-                            putExtra(OpenFolderActivity.EXTRA_FOLDER_TARGET, folderParam)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
-                } else {
-                    openAppIntent
+            // UPLOAD
+            builder.setContentIntent(openAppIntent)
+            when {
+                batch.failedCount == 0 && batch.cancelledCount == 0 -> {
+                    val title = if (batch.totalCount <= 1) "Sent ${batch.currentFilename} to Mac" else "Sent ${batch.completedCount} files to Mac"
+                    builder.setContentTitle(title).setContentText("Transfer complete")
                 }
-                builder.setContentIntent(openFolderIntent)
-
-                when {
-                    batch.failedCount == 0 && batch.cancelledCount == 0 -> {
-                        val title = if (batch.totalCount <= 1) "Saved ${batch.currentFilename}" else "Saved ${batch.completedCount} files"
-                        builder.setContentTitle(title).setContentText("Tap to open $folderLabel")
-                    }
-                    batch.completedCount == 0 && batch.cancelledCount > 0 -> {
-                        builder.setContentTitle("Transfer cancelled").setContentText("No files saved")
-                        builder.setContentIntent(openAppIntent)
-                    }
-                    batch.completedCount > 0 -> {
-                        builder.setContentTitle("Saved ${batch.completedCount} of ${batch.totalCount} files").setContentText("Tap to open $folderLabel")
-                    }
-                    else -> {
-                        builder.setContentTitle("Transfer failed").setContentText("No files saved")
-                        builder.setContentIntent(openAppIntent)
-                    }
+                batch.completedCount > 0 -> {
+                    builder.setContentTitle("Sent ${batch.completedCount} of ${batch.totalCount} files to Mac").setContentText("Transfer complete")
                 }
-            } else {
-                // UPLOAD
-                builder.setContentIntent(openAppIntent)
-                when {
-                    batch.failedCount == 0 && batch.cancelledCount == 0 -> {
-                        val title = if (batch.totalCount <= 1) "Sent ${batch.currentFilename} to Mac" else "Sent ${batch.completedCount} files to Mac"
-                        builder.setContentTitle(title).setContentText("Transfer complete")
-                    }
-                    batch.completedCount > 0 -> {
-                        builder.setContentTitle("Sent ${batch.completedCount} of ${batch.totalCount} files to Mac").setContentText("Transfer complete")
-                    }
-                    batch.cancelledCount > 0 -> {
-                        builder.setContentTitle("Transfer cancelled").setContentText("No files sent")
-                    }
-                    else -> {
-                        builder.setContentTitle("Transfer failed").setContentText("No files sent")
-                    }
+                batch.cancelledCount > 0 -> {
+                    builder.setContentTitle("Transfer cancelled").setContentText("No files sent")
+                }
+                else -> {
+                    builder.setContentTitle("Transfer failed").setContentText("No files sent")
                 }
             }
         }
@@ -437,6 +552,7 @@ class SyncService : Service() {
         const val ACTION_STOP = "com.mugunth13labs.tailclip.action.STOP"
         const val ACTION_TOGGLE_PAUSE = "com.mugunth13labs.tailclip.action.TOGGLE_PAUSE"
         const val ACTION_CANCEL_TRANSFER = "com.mugunth13labs.tailclip.action.CANCEL_TRANSFER"
+        const val ACTION_RESTORE_NOTIFICATION = "com.mugunth13labs.tailclip.action.RESTORE_NOTIFICATION"
         const val ACTION_SHARE_SEND = "com.mugunth13labs.tailclip.action.SHARE_SEND"
         const val ACTION_SHARE_SEND_MULTIPLE = "com.mugunth13labs.tailclip.action.SHARE_SEND_MULTIPLE"
         const val ACTION_SEND_CLIPBOARD_TEXT = "com.mugunth13labs.tailclip.action.SEND_CLIPBOARD_TEXT"
@@ -444,6 +560,8 @@ class SyncService : Service() {
 
         private const val CHANNEL_SERVICE = "tailclip_service"
         private const val NOTIF_SERVICE_ID = 1001
-        private const val NOTIF_TRANSFER_ID = 2001
+        private const val NOTIF_TRANSFER_PROGRESS_ID = 2001
+        private const val NOTIF_TRANSFER_SUMMARY_ID = 2002
+        private const val PROGRESS_NOTIFY_INTERVAL_MS = 500L
     }
 }
