@@ -84,7 +84,7 @@ final class PluginManager: @unchecked Sendable {
     private let tokenFileURL: URL
     let socketURL: URL
     let installer: PluginInstaller
-    private let sidebarBridge: FinderSidebarBridge
+    private let folderIconManager: TailClipFolderIconManager
 
     private let lock = NSLock()
     private let acceptQueue = DispatchQueue(label: "com.mugunth13labs.tailclip.plugin-ipc-accept", qos: .utility)
@@ -112,19 +112,19 @@ final class PluginManager: @unchecked Sendable {
         socketURL: URL,
         tokenFileURL: URL,
         installer: PluginInstaller? = nil,
-        sidebarBridge: FinderSidebarBridge = FinderSidebarBridge()
+        folderIconManager: TailClipFolderIconManager = TailClipFolderIconManager()
     ) {
         self.homeDirectory = homeDirectory
         self.socketURL = socketURL
         self.tokenFileURL = tokenFileURL
         self.installer = installer ?? PluginInstaller(pluginsDirectory: pluginsDirectory)
-        self.sidebarBridge = sidebarBridge
+        self.folderIconManager = folderIconManager
     }
 
     convenience init(
         config: TailClipConfig,
         installer: PluginInstaller? = nil,
-        sidebarBridge: FinderSidebarBridge = FinderSidebarBridge()
+        folderIconManager: TailClipFolderIconManager = TailClipFolderIconManager()
     ) {
         self.init(
             homeDirectory: config.homeDirectory,
@@ -132,7 +132,7 @@ final class PluginManager: @unchecked Sendable {
             socketURL: config.pluginSocketURL,
             tokenFileURL: config.tokenFileURL,
             installer: installer,
-            sidebarBridge: sidebarBridge
+            folderIconManager: folderIconManager
         )
         self.disabledPlugins = Set(config.disabledPlugins)
     }
@@ -156,7 +156,8 @@ final class PluginManager: @unchecked Sendable {
         lock.unlock()
 
         try startSocketServer()
-        sidebarBridge.applyRootFolderIcon()
+        folderIconManager.applyRootFolderIcon()
+        folderIconManager.startObservingAppearanceChanges()
         rescanAndSyncPlugins()
     }
 
@@ -175,12 +176,13 @@ final class PluginManager: @unchecked Sendable {
         let activeProcesses = Array(processes.values)
         processes.removeAll()
 
-        let activeMounts = Array(mountStatesByDeviceID.values)
         mountStatesByDeviceID.removeAll()
 
         let pending = Array(pendingActions.values)
         pendingActions.removeAll()
         lock.unlock()
+
+        folderIconManager.stopObservingAppearanceChanges()
 
         for continuation in pending {
             continuation.resume(returning: (false, "plugin_manager_stopped"))
@@ -193,12 +195,6 @@ final class PluginManager: @unchecked Sendable {
 
         for process in activeProcesses where process.isRunning {
             process.terminate()
-        }
-
-        for mount in activeMounts {
-            if let path = mount.mountPath, !path.isEmpty {
-                sidebarBridge.removeSidebarFavorite(for: URL(fileURLWithPath: path, isDirectory: true))
-            }
         }
 
         if fd >= 0 {
@@ -322,12 +318,6 @@ final class PluginManager: @unchecked Sendable {
             process.terminate()
         }
 
-        for mount in mountsToRemove {
-            if let path = mount.mountPath, !path.isEmpty {
-                sidebarBridge.removeSidebarFavorite(for: URL(fileURLWithPath: path, isDirectory: true))
-            }
-        }
-
         notifyStateChanged()
     }
 
@@ -405,12 +395,6 @@ final class PluginManager: @unchecked Sendable {
         }
         let activeConnections = Array(connectionsByPluginID.values)
         lock.unlock()
-
-        for mount in removedMounts {
-            if let path = mount.mountPath, !path.isEmpty {
-                sidebarBridge.removeSidebarFavorite(for: URL(fileURLWithPath: path, isDirectory: true))
-            }
-        }
 
         for conn in activeConnections {
             for device in connected {
@@ -681,9 +665,7 @@ final class PluginManager: @unchecked Sendable {
         case .statusUpdate(let pluginID, let deviceIDString, let deviceName, let mounted, let mountPath):
             guard let deviceID = UUID(uuidString: deviceIDString) else { return }
 
-            var previousPath: String?
             lock.lock()
-            previousPath = mountStatesByDeviceID[deviceID]?.mountPath
             let resolvedName = deviceName ?? connectedClients[deviceID]?.name ?? deviceIDString
             if mounted {
                 mountStatesByDeviceID[deviceID] = PluginMountState(
@@ -698,17 +680,6 @@ final class PluginManager: @unchecked Sendable {
             }
             lock.unlock()
 
-            if mounted, let path = mountPath, !path.isEmpty {
-                sidebarBridge.addSidebarFavorite(
-                    for: URL(fileURLWithPath: path, isDirectory: true),
-                    displayName: resolvedName
-                )
-            } else if !mounted {
-                let pathToRemove = (mountPath?.isEmpty == false ? mountPath : previousPath)
-                if let pathToRemove, !pathToRemove.isEmpty {
-                    sidebarBridge.removeSidebarFavorite(for: URL(fileURLWithPath: pathToRemove, isDirectory: true))
-                }
-            }
             notifyStateChanged()
 
         case .actionResult(let requestID, let ok, let error):
@@ -725,7 +696,6 @@ final class PluginManager: @unchecked Sendable {
     private func handleConnectionClosed(_ connection: PluginConnection) {
         connection.close()
 
-        var removedMounts: [PluginMountState] = []
         lock.lock()
         connectionsByID.removeValue(forKey: connection.id)
         if let pluginID = connection.pluginID, connectionsByPluginID[pluginID]?.id == connection.id {
@@ -733,16 +703,10 @@ final class PluginManager: @unchecked Sendable {
             let mounts = mountStatesByDeviceID.values.filter { $0.pluginID == pluginID }
             for mount in mounts {
                 mountStatesByDeviceID.removeValue(forKey: mount.deviceID)
-                removedMounts.append(mount)
             }
         }
         lock.unlock()
 
-        for mount in removedMounts {
-            if let path = mount.mountPath, !path.isEmpty {
-                sidebarBridge.removeSidebarFavorite(for: URL(fileURLWithPath: path, isDirectory: true))
-            }
-        }
         notifyStateChanged()
     }
 

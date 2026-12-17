@@ -311,7 +311,7 @@ struct PluginHostTests {
             pluginsDirectory: pluginsDir,
             socketURL: sockURL,
             tokenFileURL: tokenURL,
-            sidebarBridge: FinderSidebarBridge(tailClipRootURL: fakeMountRoot)
+            folderIconManager: TailClipFolderIconManager(tailClipRootURL: fakeMountRoot)
         )
         try manager.start()
         defer { manager.stop() }
@@ -438,5 +438,23 @@ struct PluginHostTests {
         #expect(reloaded.pluginChannel == .stable)
         #expect(reloaded.disabledPlugins == ["file-explorer"])
         #expect(!reloaded.isPluginEnabled("file-explorer"))
+    }
+
+    // MARK: - 7. Native Folder Icon Rendering & Application
+
+    @Test
+    func nativeFolderIconRendersAndAppliesCleanly() throws {
+        let tempDir = try makeShortTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fakeRoot = tempDir.appendingPathComponent("TailClipFolder", isDirectory: true)
+        let manager = TailClipFolderIconManager(tailClipRootURL: fakeRoot)
+
+        let icon = TailClipFolderIconManager.renderNativeFolderIcon()
+        #expect(icon.size.width == 512)
+        #expect(icon.size.height == 512)
+
+        manager.applyRootFolderIcon()
+        #expect(FileManager.default.fileExists(atPath: fakeRoot.path))
     }
 }

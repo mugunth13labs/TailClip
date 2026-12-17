@@ -35,21 +35,5 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
-	<key>UTExportedTypeDeclarations</key>
-	<array>
-		<dict>
-			<key>UTTypeIdentifier</key>
-			<string>com.mugunth13labs.tailclip.sidebar-icon</string>
-			<key>UTTypeDescription</key>
-			<string>TailClip Finder Sidebar Icon</string>
-			<key>UTTypeIconFile</key>
-			<string>AppIcon.icns</string>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>com.apple.ostype</key>
-				<string>TCLP</string>
-			</dict>
-		</dict>
-	</array>
 </dict>
 </plist>
