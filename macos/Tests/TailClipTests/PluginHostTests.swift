@@ -311,7 +311,7 @@ struct PluginHostTests {
             pluginsDirectory: pluginsDir,
             socketURL: sockURL,
             tokenFileURL: tokenURL,
-            folderIconManager: TailClipFolderIconManager(tailClipRootURL: fakeMountRoot)
+            folderIconManager: TailClipFolderIconManager(tailClipRootURL: fakeMountRoot, iconApplier: { _, _ in true })
         )
         try manager.start()
         defer { manager.stop() }
@@ -448,7 +448,16 @@ struct PluginHostTests {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let fakeRoot = tempDir.appendingPathComponent("TailClipFolder", isDirectory: true)
-        let manager = TailClipFolderIconManager(tailClipRootURL: fakeRoot)
+        final class Capture: @unchecked Sendable {
+            var appliedPath: String?
+            var appliedSize: NSSize?
+        }
+        let capture = Capture()
+        let manager = TailClipFolderIconManager(tailClipRootURL: fakeRoot) { icon, path in
+            capture.appliedPath = path
+            capture.appliedSize = icon.size
+            return true
+        }
 
         let icon = TailClipFolderIconManager.renderNativeFolderIcon()
         #expect(icon.size.width == 512)
@@ -456,5 +465,7 @@ struct PluginHostTests {
 
         manager.applyRootFolderIcon()
         #expect(FileManager.default.fileExists(atPath: fakeRoot.path))
+        #expect(capture.appliedPath == fakeRoot.path)
+        #expect(capture.appliedSize == NSSize(width: 512, height: 512))
     }
 }

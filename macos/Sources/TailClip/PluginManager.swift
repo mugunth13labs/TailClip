@@ -156,7 +156,10 @@ final class PluginManager: @unchecked Sendable {
         lock.unlock()
 
         try startSocketServer()
-        folderIconManager.applyRootFolderIcon()
+        let iconManager = folderIconManager
+        DispatchQueue.global(qos: .utility).async {
+            iconManager.applyRootFolderIcon()
+        }
         folderIconManager.startObservingAppearanceChanges()
         rescanAndSyncPlugins()
     }

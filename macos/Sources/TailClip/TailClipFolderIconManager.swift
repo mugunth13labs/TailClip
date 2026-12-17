@@ -4,11 +4,18 @@ import UniformTypeIdentifiers
 
 final class TailClipFolderIconManager: @unchecked Sendable {
     private let tailClipRootURL: URL
+    private let iconApplier: @Sendable (NSImage, String) -> Bool
     private let lock = NSLock()
     private var observerTokens: [NSObjectProtocol] = []
 
-    init(tailClipRootURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("TailClip", isDirectory: true)) {
+    init(
+        tailClipRootURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("TailClip", isDirectory: true),
+        iconApplier: @escaping @Sendable (NSImage, String) -> Bool = { icon, path in
+            NSWorkspace.shared.setIcon(icon, forFile: path, options: [])
+        }
+    ) {
         self.tailClipRootURL = tailClipRootURL
+        self.iconApplier = iconApplier
     }
 
     deinit {
@@ -22,7 +29,7 @@ final class TailClipFolderIconManager: @unchecked Sendable {
             try? fm.createDirectory(at: tailClipRootURL, withIntermediateDirectories: true)
         }
         let icon = Self.renderNativeFolderIcon()
-        _ = NSWorkspace.shared.setIcon(icon, forFile: tailClipRootURL.path, options: [])
+        _ = iconApplier(icon, tailClipRootURL.path)
     }
 
     /// Renders a 512x512 native folder icon composited with the debossed TailClip glyph.
