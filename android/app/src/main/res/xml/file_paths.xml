@@ -3,6 +3,9 @@
     <cache-path
         name="shared_images"
         path="shared_images/" />
+    <cache-path
+        name="updates"
+        path="updates/" />
     <external-path
         name="downloads"
         path="Download/TailClip/" />

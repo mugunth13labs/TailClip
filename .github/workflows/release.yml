@@ -22,6 +22,8 @@ jobs:
   android-apk:
     if: ${{ !inputs.plugin_only }}
     runs-on: ubuntu-latest
+    outputs:
+      apk_sha256: ${{ steps.build-apk.outputs.apk_sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,12 +40,14 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build signed release APK
+        id: build-apk
         working-directory: android
         env:
           TAILCLIP_KEYSTORE_BASE64: ${{ secrets.TAILCLIP_KEYSTORE_BASE64 }}
           TAILCLIP_KEYSTORE_PASSWORD: ${{ secrets.TAILCLIP_KEYSTORE_PASSWORD }}
           TAILCLIP_KEY_ALIAS: ${{ secrets.TAILCLIP_KEY_ALIAS }}
           TAILCLIP_KEY_PASSWORD: ${{ secrets.TAILCLIP_KEY_PASSWORD }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
           if [ -n "${TAILCLIP_KEYSTORE_BASE64:-}" ]; then
             if [ -z "${TAILCLIP_KEYSTORE_PASSWORD:-}" ] || [ -z "${TAILCLIP_KEY_ALIAS:-}" ]; then
@@ -57,6 +61,8 @@ jobs:
           fi
           gradle testDebugUnitTest assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/tailclip-release.apk"
+          APK_SHA="$(sha256sum "$RUNNER_TEMP/tailclip-release.apk" | awk '{print $1}')"
+          echo "apk_sha256=$APK_SHA" >> $GITHUB_OUTPUT
 
       - name: Upload tailclip-release.apk to GitHub Release
         env:
@@ -68,6 +74,8 @@ jobs:
   macos-dmg:
     if: ${{ !inputs.plugin_only }}
     runs-on: macos-latest
+    outputs:
+      dmg_sha256: ${{ steps.build-dmg.outputs.dmg_sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -78,8 +86,13 @@ jobs:
           cd macos && swift test
 
       - name: Build TailClip.dmg
+        id: build-dmg
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
           ./scripts/build-dmg.sh
+          DMG_SHA="$(shasum -a 256 build/TailClip.dmg | awk '{print $1}')"
+          echo "dmg_sha256=$DMG_SHA" >> $GITHUB_OUTPUT
 
       - name: Upload TailClip.dmg to GitHub Release
         env:
@@ -87,6 +100,59 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
           gh release upload "$RELEASE_TAG" build/TailClip.dmg --clobber
+
+  publish-app-update-manifest:
+    needs: [android-apk, macos-dmg]
+    if: ${{ !inputs.plugin_only }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Generate and upload app-update.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          APK_SHA: ${{ needs.android-apk.outputs.apk_sha256 }}
+          DMG_SHA: ${{ needs.macos-dmg.outputs.dmg_sha256 }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          TAG="${RELEASE_TAG}"
+          VERSION="${TAG#v}"
+          BUILD_NUM="${RUN_NUMBER:-1}"
+          PUBLISHED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          MAC_URL="https://github.com/${REPOSITORY}/releases/download/${TAG}/TailClip.dmg"
+          ANDROID_URL="https://github.com/${REPOSITORY}/releases/download/${TAG}/tailclip-release.apk"
+
+          jq -n \
+            --arg tag "$TAG" \
+            --arg version "$VERSION" \
+            --argjson build_number "$BUILD_NUM" \
+            --arg published_at "$PUBLISHED_AT" \
+            --arg mac_url "$MAC_URL" \
+            --arg mac_sha256 "$DMG_SHA" \
+            --arg android_url "$ANDROID_URL" \
+            --arg android_sha256 "$APK_SHA" \
+            '{
+              schema_version: 1,
+              tag: $tag,
+              version: $version,
+              build_number: $build_number,
+              published_at: $published_at,
+              macos: {
+                url: $mac_url,
+                sha256: $mac_sha256
+              },
+              android: {
+                url: $android_url,
+                sha256: $android_sha256
+              }
+            }' > app-update.json
+
+          echo "==> Generated app-update.json:"
+          cat app-update.json
+
+          gh release upload "$TAG" app-update.json --clobber
 
   plugin-file-explorer:
     runs-on: ubuntu-latest

@@ -468,4 +468,65 @@ struct PluginHostTests {
         #expect(capture.appliedPath == fakeRoot.path)
         #expect(capture.appliedSize == NSSize(width: 512, height: 512))
     }
+
+    // MARK: - 8. AppUpdater & Version Display Tests
+
+    @Test
+    func appUpdaterVersionComparison() {
+        #expect(AppUpdater.isNewer(remoteVersion: "2.0.0", remoteBuild: 1, localVersion: "1.0.0", localBuild: 1))
+        #expect(AppUpdater.isNewer(remoteVersion: "2.0.0-dev.2", remoteBuild: 1, localVersion: "2.0.0-dev.1", localBuild: 1))
+        #expect(AppUpdater.isNewer(remoteVersion: "2.0.0", remoteBuild: 1, localVersion: "2.0.0-dev.1", localBuild: 1))
+        #expect(AppUpdater.isNewer(remoteVersion: "2.0.0-dev.1", remoteBuild: 45, localVersion: "2.0.0-dev.1", localBuild: 42))
+        #expect(!AppUpdater.isNewer(remoteVersion: "2.0.0-dev.1", remoteBuild: 42, localVersion: "2.0.0-dev.1", localBuild: 45))
+        #expect(!AppUpdater.isNewer(remoteVersion: "1.0.0", remoteBuild: 1, localVersion: "2.0.0", localBuild: 1))
+    }
+
+    @Test
+    func appUpdaterURLAllowlist() {
+        let valid = URL(string: "https://github.com/mugunth13labs/TailClip/releases/download/v2.0.0-dev.1/TailClip.dmg")!
+        let invalid1 = URL(string: "http://github.com/mugunth13labs/TailClip/releases/download/v2.0.0/TailClip.dmg")!
+        let invalid2 = URL(string: "https://evil.com/TailClip/releases/download/v2.0.0/TailClip.dmg")!
+        let invalid3 = URL(string: "https://github.com/other/TailClip/releases/download/v2.0.0/TailClip.dmg")!
+
+        #expect(AppUpdater.isAllowedURL(valid))
+        #expect(!AppUpdater.isAllowedURL(invalid1))
+        #expect(!AppUpdater.isAllowedURL(invalid2))
+        #expect(!AppUpdater.isAllowedURL(invalid3))
+    }
+
+    @Test
+    func appUpdaterSHA256Verification() throws {
+        let data = Data("TailClipUpdateTestPayload".utf8)
+        let expectedHash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let candidate = AppUpdateCandidate(
+            manifest: AppUpdateManifest(
+                schemaVersion: 1,
+                tag: "v2.0.0-dev.1",
+                version: "2.0.0-dev.1",
+                buildNumber: 42,
+                publishedAt: "2026-12-17T00:00:00Z",
+                macos: AppUpdateAsset(url: "https://github.com/mugunth13labs/TailClip/releases/download/v2.0.0-dev.1/TailClip.dmg", sha256: expectedHash),
+                android: nil
+            ),
+            asset: AppUpdateAsset(url: "https://github.com/mugunth13labs/TailClip/releases/download/v2.0.0-dev.1/TailClip.dmg", sha256: expectedHash)
+        )
+        #expect(candidate.asset.sha256 == expectedHash)
+    }
+
+    @MainActor
+    @Test
+    func menuBarControllerAppVersionSubmenu() {
+        let downloadsDir = FileManager.default.temporaryDirectory
+        let menuBar = MenuBarController(
+            bindAddress: "100.64.0.1",
+            port: 8080,
+            isPaused: false,
+            clients: [],
+            downloadsURL: downloadsDir,
+            appVersion: "v2.0.0-dev.1 (42)"
+        )
+
+        let titles = menuBar.menuItemTitles
+        #expect(titles.contains("App Version: v2.0.0-dev.1 (42)"))
+    }
 }

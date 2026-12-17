@@ -106,4 +106,10 @@
     <string name="fs_folder_granted_toast">Shared %1$s (%2$s)</string>
     <string name="fs_folder_removed_toast">Removed %1$s</string>
     <string name="fs_picker_unavailable_toast">Folder picker unavailable on this device</string>
+    <string name="check_for_updates">Check for Updates</string>
+    <string name="checking_for_updates">Checking for Updates…</string>
+    <string name="downloading_progress">Downloading %1$d%%…</string>
+    <string name="up_to_date_toast">You are up to date! (v%1$s)</string>
+    <string name="update_check_failed_toast">Failed to check for updates</string>
+    <string name="update_install_failed_toast">Failed to install update</string>
 </resources>

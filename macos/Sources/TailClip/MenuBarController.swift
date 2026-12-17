@@ -15,6 +15,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var plugins: [PluginStatusSummary] = []
     private var mountStatesByDeviceID: [UUID: PluginMountState] = [:]
     private var pluginChannel: PluginChannel = .dev
+    private var appVersion: String
+    private var appUpdateState: AppUpdateState = .idle
 
     var statusButton: NSStatusBarButton? {
         statusItem.button
@@ -48,6 +50,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var onUninstallPlugin: ((String) -> Void)?
     var onCheckPluginUpdates: (() -> Void)?
     var onSetPluginChannel: ((PluginChannel) -> Void)?
+    var onCheckAppUpdates: (() -> Void)?
+    var onInstallAppUpdate: (() -> Void)?
+
+    func updateAppUpdateState(_ state: AppUpdateState) {
+        self.appUpdateState = state
+        rebuildMenu()
+    }
 
     init(
         bindAddress: String?,
@@ -55,7 +64,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         isPaused: Bool,
         clients: [ConnectedClientInfo] = [],
         memoryBytes: UInt64? = nil,
-        downloadsURL: URL
+        downloadsURL: URL,
+        appVersion: String = AppUpdater.formattedAppVersion()
     ) {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.bindAddress = bindAddress
@@ -64,6 +74,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         self.clients = clients
         self.memoryBytes = memoryBytes
         self.downloadsURL = downloadsURL
+        self.appVersion = appVersion
         super.init()
 
         menu.delegate = self
@@ -272,6 +283,61 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        let appVersionItem = NSMenuItem(title: "App Version: \(appVersion)", action: nil, keyEquivalent: "")
+        let appVersionSubmenu = NSMenu(title: "App Version")
+
+        switch appUpdateState {
+        case .idle:
+            let checkItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkAppUpdatesClicked), keyEquivalent: "")
+            checkItem.target = self
+            appVersionSubmenu.addItem(checkItem)
+        case .checking:
+            let checkingItem = NSMenuItem(title: "Checking for Updates…", action: nil, keyEquivalent: "")
+            checkingItem.isEnabled = false
+            appVersionSubmenu.addItem(checkingItem)
+        case .upToDate:
+            let upToDateItem = NSMenuItem(title: "Up to Date (\(appVersion))", action: nil, keyEquivalent: "")
+            upToDateItem.isEnabled = false
+            appVersionSubmenu.addItem(upToDateItem)
+            appVersionSubmenu.addItem(.separator())
+            let checkItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkAppUpdatesClicked), keyEquivalent: "")
+            checkItem.target = self
+            appVersionSubmenu.addItem(checkItem)
+        case .available(let candidate):
+            let installItem = NSMenuItem(
+                title: "Install Update v\(candidate.manifest.version) (\(candidate.manifest.buildNumber))…",
+                action: #selector(installAppUpdateClicked),
+                keyEquivalent: ""
+            )
+            installItem.target = self
+            appVersionSubmenu.addItem(installItem)
+            appVersionSubmenu.addItem(.separator())
+            let checkItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkAppUpdatesClicked), keyEquivalent: "")
+            checkItem.target = self
+            appVersionSubmenu.addItem(checkItem)
+        case .downloading:
+            let downloadingItem = NSMenuItem(title: "Downloading Update…", action: nil, keyEquivalent: "")
+            downloadingItem.isEnabled = false
+            appVersionSubmenu.addItem(downloadingItem)
+        case .installing:
+            let installingItem = NSMenuItem(title: "Installing Update…", action: nil, keyEquivalent: "")
+            installingItem.isEnabled = false
+            appVersionSubmenu.addItem(installingItem)
+        case .failed(let err):
+            let failItem = NSMenuItem(title: "Update Failed: \(err)", action: nil, keyEquivalent: "")
+            failItem.isEnabled = false
+            appVersionSubmenu.addItem(failItem)
+            appVersionSubmenu.addItem(.separator())
+            let checkItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkAppUpdatesClicked), keyEquivalent: "")
+            checkItem.target = self
+            appVersionSubmenu.addItem(checkItem)
+        }
+
+        appVersionItem.submenu = appVersionSubmenu
+        menu.addItem(appVersionItem)
+
+        menu.addItem(.separator())
+
         let quitItem = NSMenuItem(title: "Quit TailClip", action: #selector(quitClicked), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
@@ -464,6 +530,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func checkPluginUpdatesClicked() {
         onCheckPluginUpdates?()
+    }
+
+    @objc private func checkAppUpdatesClicked() {
+        onCheckAppUpdates?()
+    }
+
+    @objc private func installAppUpdateClicked() {
+        onInstallAppUpdate?()
     }
 
     @objc private func selectStableChannelClicked() {

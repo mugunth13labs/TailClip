@@ -77,6 +77,28 @@ mkdir -p "${MACOS_BIN_DIR}" "${RESOURCES_DIR}"
 
 cp "${BUILT_BIN}" "${MACOS_BIN_DIR}/TailClip"
 cp "${INFO_PLIST_SRC}" "${CONTENTS_DIR}/Info.plist"
+if [ -x /usr/libexec/PlistBuddy ]; then
+  VERSION_VAL="${RELEASE_TAG#v}"
+  if [ -z "${VERSION_VAL:-}" ]; then
+    if [ -f "${REPO_ROOT}/VERSION" ]; then
+      VERSION_VAL="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
+    fi
+  fi
+  if [ -z "${VERSION_VAL:-}" ]; then
+    VERSION_VAL="2.0.0-dev.1"
+  fi
+
+  BUILD_VAL="${GITHUB_RUN_NUMBER:-}"
+  if [ -z "${BUILD_VAL:-}" ]; then
+    BUILD_VAL="$(git -C "${REPO_ROOT}" rev-list --count HEAD 2>/dev/null || echo "1")"
+  fi
+  if [ -z "${BUILD_VAL:-}" ]; then
+    BUILD_VAL="1"
+  fi
+
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION_VAL}" "${CONTENTS_DIR}/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_VAL}" "${CONTENTS_DIR}/Info.plist"
+fi
 if ! iconutil -c icns "${ICONSET_DIR}" -o "${RESOURCES_DIR}/AppIcon.icns" 2>/dev/null; then
   echo "    (iconutil restricted in current environment; assembling .icns container directly)"
   python3 - "${ICONSET_DIR}" "${RESOURCES_DIR}/AppIcon.icns" <<'PYEOF'

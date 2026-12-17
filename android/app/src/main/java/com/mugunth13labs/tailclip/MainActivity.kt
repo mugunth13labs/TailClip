@@ -176,6 +176,7 @@ class MainActivity : AppCompatActivity() {
 
         refreshTailscaleRow()
         setDetailsExpanded(expanded = false, animate = false)
+        binding.appVersionText.text = "TailClip v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
         handleDeepLinkIntent(intent)
     }
 
@@ -183,6 +184,13 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshTailscaleRow()
         refreshQuickSetupSheetPills()
+        if (pendingApkFile != null && Build.VERSION.SDK_INT >= 26 && packageManager.canRequestPackageInstalls()) {
+            val file = pendingApkFile
+            pendingApkFile = null
+            if (file != null && file.exists()) {
+                AppUpdater.launchInstaller(this, file)
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -257,13 +265,18 @@ class MainActivity : AppCompatActivity() {
             binding.tokenCopyChip,
             binding.addCustomFolderButton,
             binding.activityMoreChip,
-            binding.activityClearChip
+            binding.activityClearChip,
+            binding.checkUpdatesButton
         ).forEach { OneUiMotion.attachSpringPress(it) }
     }
 
     private fun setupListeners() {
         binding.quickSetupButton.setOnClickListener {
             showQuickSetupSheet()
+        }
+
+        binding.checkUpdatesButton.setOnClickListener {
+            checkForUpdatesAndInstall()
         }
 
         binding.tailscaleRow.setOnClickListener {
@@ -1308,6 +1321,64 @@ class MainActivity : AppCompatActivity() {
             }
     }
 
+
+    private var pendingApkFile: File? = null
+
+    private fun checkForUpdatesAndInstall() {
+        binding.checkUpdatesButton.isEnabled = false
+        binding.checkUpdatesButton.text = getString(R.string.checking_for_updates)
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val candidate = AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, includePrereleases = true)
+                withContext(Dispatchers.Main) {
+                    if (candidate == null) {
+                        binding.checkUpdatesButton.isEnabled = true
+                        binding.checkUpdatesButton.text = getString(R.string.check_for_updates)
+                        Toast.makeText(this@MainActivity, getString(R.string.up_to_date_toast, BuildConfig.VERSION_NAME), Toast.LENGTH_SHORT).show()
+                    } else {
+                        binding.checkUpdatesButton.text = getString(R.string.downloading_progress, 0)
+                        downloadAndInstallCandidate(candidate)
+                    }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    binding.checkUpdatesButton.isEnabled = true
+                    binding.checkUpdatesButton.text = getString(R.string.check_for_updates)
+                    Toast.makeText(this@MainActivity, R.string.update_check_failed_toast, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun downloadAndInstallCandidate(candidate: AppUpdateCandidate) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val apkFile = AppUpdater.downloadVerifiedApk(candidate, cacheDir) { progress ->
+                    lifecycleScope.launch(Dispatchers.Main) {
+                        binding.checkUpdatesButton.text = getString(R.string.downloading_progress, progress)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    binding.checkUpdatesButton.isEnabled = true
+                    binding.checkUpdatesButton.text = getString(R.string.check_for_updates)
+                    pendingApkFile = apkFile
+                    val launched = AppUpdater.launchInstaller(this@MainActivity, apkFile)
+                    if (!launched && Build.VERSION.SDK_INT >= 26) {
+                        Toast.makeText(this@MainActivity, "Please allow installing apps from TailClip, then return to install update", Toast.LENGTH_LONG).show()
+                        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                        startActivity(intent)
+                    }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    binding.checkUpdatesButton.isEnabled = true
+                    binding.checkUpdatesButton.text = getString(R.string.check_for_updates)
+                    Toast.makeText(this@MainActivity, R.string.update_install_failed_toast, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     private fun dpToPx(dp: Float): Int {
         return TypedValue.applyDimension(

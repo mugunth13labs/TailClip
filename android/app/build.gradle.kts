@@ -12,7 +12,13 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.coerceAtLeast(2) ?: 2
-        versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "2"}"
+        val resolvedVersionName = System.getenv("RELEASE_TAG")?.trim()?.removePrefix("v")
+            ?: run {
+                val versionFile = rootProject.file("../VERSION")
+                if (versionFile.exists()) versionFile.readText().trim().removePrefix("v") else null
+            }
+            ?: "2.0.0-dev.1"
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

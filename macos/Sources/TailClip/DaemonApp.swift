@@ -14,6 +14,8 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
     private var menuBarController: MenuBarController?
     private var popoverController: UnifiedPopoverController?
     private var pluginManager: PluginManager?
+    private let appUpdater = AppUpdater()
+    private var latestUpdateCandidate: AppUpdateCandidate?
 
     private var sigIntSource: DispatchSourceSignal?
     private var sigTermSource: DispatchSourceSignal?
@@ -132,6 +134,16 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         }
         menuBar.onCheckPluginUpdates = { [weak self] in
             self?.checkForPluginUpdates()
+        }
+        menuBar.onCheckAppUpdates = { [weak self] in
+            self?.checkForAppUpdates()
+        }
+        menuBar.onInstallAppUpdate = { [weak self] in
+            if let candidate = self?.latestUpdateCandidate {
+                self?.installAppUpdate(candidate: candidate)
+            } else {
+                self?.checkForAppUpdates()
+            }
         }
         menuBar.onSetPluginChannel = { [weak self] channel in
             self?.setPluginChannel(channel)
@@ -316,6 +328,81 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
             }
             DispatchQueue.main.async {
                 self?.refreshMenuBar()
+            }
+        }
+    }
+
+    private func checkForAppUpdates() {
+        menuBarController?.updateAppUpdateState(.checking)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let candidate = try await appUpdater.checkForUpdate(channel: config.pluginChannel)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if let candidate {
+                        self.latestUpdateCandidate = candidate
+                        self.menuBarController?.updateAppUpdateState(.available(candidate))
+                        let alert = NSAlert()
+                        alert.messageText = "Update Available: v\(candidate.manifest.version) (\(candidate.manifest.buildNumber))"
+                        alert.informativeText = "A new version of TailClip is available. Would you like to download and install it now?"
+                        alert.addButton(withTitle: "Install Update")
+                        alert.addButton(withTitle: "Later")
+                        if alert.runModal() == .alertFirstButtonReturn {
+                            self.installAppUpdate(candidate: candidate)
+                        }
+                    } else {
+                        self.latestUpdateCandidate = nil
+                        self.menuBarController?.updateAppUpdateState(.upToDate)
+                        let alert = NSAlert()
+                        alert.messageText = "You're Up to Date"
+                        alert.informativeText = "TailClip \(AppUpdater.formattedAppVersion()) is currently the latest version on the \(config.pluginChannel.rawValue) channel."
+                        alert.addButton(withTitle: "OK")
+                        alert.runModal()
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.menuBarController?.updateAppUpdateState(.failed(error.localizedDescription))
+                    let alert = NSAlert()
+                    alert.messageText = "Update Check Failed"
+                    alert.informativeText = error.localizedDescription
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                }
+            }
+        }
+    }
+
+    private func installAppUpdate(candidate: AppUpdateCandidate) {
+        menuBarController?.updateAppUpdateState(.downloading)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await appUpdater.downloadAndInstall(candidate: candidate) { [weak self] in
+                    guard let self else { return }
+                    if let manager = self.pluginManager {
+                        let semaphore = DispatchSemaphore(value: 0)
+                        Task.detached {
+                            _ = await manager.invokeAction(pluginID: "file-explorer", actionID: "unmount_all", deviceID: nil)
+                            semaphore.signal()
+                        }
+                        _ = semaphore.wait(timeout: .now() + 2.0)
+                        manager.stop()
+                    }
+                    self.stopHTTPServer()
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.menuBarController?.updateAppUpdateState(.failed(error.localizedDescription))
+                    let alert = NSAlert()
+                    alert.messageText = "Update Installation Failed"
+                    alert.informativeText = error.localizedDescription
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                }
             }
         }
     }
