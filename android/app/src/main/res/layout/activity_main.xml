@@ -929,21 +929,21 @@
                     android:textColor="@color/text_tertiary"
                     android:textSize="12sp" />
 
-                <Button
+                <TextView
                     android:id="@+id/checkUpdatesButton"
                     android:layout_width="wrap_content"
                     android:layout_height="36dp"
                     android:background="@drawable/bg_pill_secondary"
                     android:clickable="true"
                     android:focusable="true"
+                    android:gravity="center"
                     android:minWidth="140dp"
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp"
-                    android:stateListAnimator="@null"
                     android:text="@string/check_for_updates"
-                    android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
+                    android:textColor="@color/btn_sec_text"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>

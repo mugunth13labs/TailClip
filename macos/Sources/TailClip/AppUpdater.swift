@@ -92,7 +92,7 @@ struct ParsedVersion: Equatable, Comparable {
 
     static func < (lhs: ParsedVersion, rhs: ParsedVersion) -> Bool {
         if lhs.components != rhs.components {
-            return lhs.components < rhs.components
+            return lhs.components.lexicographicallyPrecedes(rhs.components)
         }
         if lhs.isPrerelease != rhs.isPrerelease {
             return lhs.isPrerelease && !rhs.isPrerelease
