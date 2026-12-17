@@ -25,6 +25,10 @@ var (
 	_ billy.File       = (*emptyReadOnlyFile)(nil)
 )
 
+// tailclipTrashDir is the server-side soft-delete folder inside the tailclip
+// share. It is never exposed to Finder.
+const tailclipTrashDir = ".tailclip-trash"
+
 type junkKind int
 
 const (
@@ -45,7 +49,8 @@ func classifyFinderJunk(cleanPath string) junkKind {
 		if seg == ".metadata_never_index" && i == len(parts)-1 {
 			return junkMetadataNeverIndex
 		}
-		if seg == ".DS_Store" ||
+		if seg == tailclipTrashDir ||
+			seg == ".DS_Store" ||
 			seg == ".Spotlight-V100" ||
 			seg == ".Trashes" ||
 			seg == ".fseventsd" ||
@@ -195,6 +200,19 @@ func (v *VirtualFS) OpenFile(filename string, flag int, perm os.FileMode) (billy
 	ctx := context.Background()
 	var size int64
 
+	if !isWrite {
+		mr, merr := v.resolveMonthPath(ctx, share, relPath)
+		if merr != nil {
+			return nil, merr
+		}
+		switch mr.kind {
+		case 1:
+			return nil, syscall.EISDIR
+		case 2:
+			relPath = mr.realRel
+		}
+	}
+
 	if flag&(os.O_CREATE|os.O_TRUNC) != 0 {
 		// If O_EXCL is also set, check that it doesn't already exist.
 		if flag&os.O_EXCL != 0 {
@@ -287,6 +305,18 @@ func (v *VirtualFS) Stat(filename string) (os.FileInfo, error) {
 			modTime: v.bootMod,
 			isDir:   true,
 		}, nil
+	}
+
+	if mr, merr := v.resolveMonthPath(context.Background(), share, relPath); merr != nil {
+		return nil, merr
+	} else if mr.kind == 1 {
+		mt := mr.group.modTime
+		if mt.IsZero() {
+			mt = v.bootMod
+		}
+		return &virtualFileInfo{name: mr.group.name, mode: fileModeFor(true, false), modTime: mt, isDir: true}, nil
+	} else if mr.kind == 2 {
+		relPath = mr.realRel
 	}
 
 	entry, err := v.client.Stat(context.Background(), share.ID, relPath)
@@ -398,23 +428,37 @@ func (v *VirtualFS) ReadDir(dirname string) ([]os.FileInfo, error) {
 		return infos, nil
 	}
 
-	entries, err := v.client.List(context.Background(), share.ID, relPath)
+	ctx := context.Background()
+	if mr, merr := v.resolveMonthPath(ctx, share, relPath); merr != nil {
+		return nil, merr
+	} else if mr.kind == 2 {
+		return nil, syscall.ENOTDIR
+	} else if mr.kind == 1 {
+		infos := make([]os.FileInfo, 0, len(mr.group.files))
+		for _, e := range mr.group.files {
+			infos = append(infos, v.entryInfo(share, e))
+		}
+		sort.Slice(infos, func(i, j int) bool { return infos[i].Name() < infos[j].Name() })
+		return infos, nil
+	}
+
+	entries, err := v.client.List(ctx, share.ID, relPath)
 	if err != nil {
 		return nil, err
 	}
-	infos := make([]os.FileInfo, 0, len(entries))
+	visible := make([]Entry, 0, len(entries))
 	for _, e := range entries {
-		modTime := e.ModTime()
-		if modTime.IsZero() {
-			modTime = v.bootMod
+		if e.Name == tailclipTrashDir {
+			continue
 		}
-		infos = append(infos, &virtualFileInfo{
-			name:    e.Name,
-			size:    e.Size,
-			mode:    fileModeFor(e.IsDir, share.IsReadWrite()),
-			modTime: modTime,
-			isDir:   e.IsDir,
-		})
+		visible = append(visible, e)
+	}
+	if infos, ok := v.listMonthView(share, visible); ok {
+		return infos, nil
+	}
+	infos := make([]os.FileInfo, 0, len(visible))
+	for _, e := range visible {
+		infos = append(infos, v.entryInfo(share, e))
 	}
 	sort.Slice(infos, func(i, j int) bool { return infos[i].Name() < infos[j].Name() })
 	return infos, nil
@@ -702,12 +746,12 @@ type emptyReadOnlyFile struct {
 	name string
 }
 
-func (e *emptyReadOnlyFile) Name() string                             { return e.name }
-func (e *emptyReadOnlyFile) Read(p []byte) (int, error)               { return 0, io.EOF }
-func (e *emptyReadOnlyFile) ReadAt(p []byte, off int64) (int, error)  { return 0, io.EOF }
-func (e *emptyReadOnlyFile) Write(p []byte) (int, error)              { return 0, syscall.EROFS }
+func (e *emptyReadOnlyFile) Name() string                                 { return e.name }
+func (e *emptyReadOnlyFile) Read(p []byte) (int, error)                   { return 0, io.EOF }
+func (e *emptyReadOnlyFile) ReadAt(p []byte, off int64) (int, error)      { return 0, io.EOF }
+func (e *emptyReadOnlyFile) Write(p []byte) (int, error)                  { return 0, syscall.EROFS }
 func (e *emptyReadOnlyFile) Seek(offset int64, whence int) (int64, error) { return 0, nil }
-func (e *emptyReadOnlyFile) Close() error                             { return nil }
-func (e *emptyReadOnlyFile) Lock() error                              { return nil }
-func (e *emptyReadOnlyFile) Unlock() error                            { return nil }
-func (e *emptyReadOnlyFile) Truncate(size int64) error                { return syscall.EROFS }
+func (e *emptyReadOnlyFile) Close() error                                 { return nil }
+func (e *emptyReadOnlyFile) Lock() error                                  { return nil }
+func (e *emptyReadOnlyFile) Unlock() error                                { return nil }
+func (e *emptyReadOnlyFile) Truncate(size int64) error                    { return syscall.EROFS }

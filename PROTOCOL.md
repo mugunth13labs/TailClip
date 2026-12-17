@@ -386,9 +386,9 @@ Android clients MAY include optional `capabilities` and `fs_server` fields in `d
     "host": "100.64.0.42",
     "port": 49152,
     "shares": [
+      {"id": "tailclip", "name": "TailClip", "mode": "rw"},
       {"id": "dcim", "name": "DCIM", "mode": "ro"},
-      {"id": "downloads", "name": "Downloads", "mode": "rw"},
-      {"id": "documents", "name": "Documents", "mode": "rw"}
+      {"id": "documents", "name": "Documents", "mode": "ro"}
     ]
   }
 }
@@ -399,27 +399,29 @@ Android clients MAY include optional `capabilities` and `fs_server` fields in `d
   - `host` (`string`): Android device's active Tailscale IPv4 address (`100.64.0.0/10`).
   - `port` (`integer`): Ephemeral TCP port bound strictly to `host`.
   - `shares` (`array`): Curated allowlisted roots exposed to macOS Finder:
-    - `id` (`string`): Stable URL-safe identifier (`^[a-z0-9_-]+$`, e.g., `"dcim"`, `"downloads"`, `"documents"`, `"custom_<id>"`).
-    - `name` (`string`): Display folder name in Finder's virtual root (e.g., `"DCIM"`).
-    - `mode` (`string`): Explicit permission mode: `"ro"` (read-only) or `"rw"` (read-write).
+    - `id` (`string`): Stable URL-safe identifier (`^[a-z0-9_-]+$`, e.g., `"tailclip"`, `"dcim"`, `"documents"`, `"custom_<id>"`).
+    - `name` (`string`): Display folder name in Finder's virtual root (e.g., `"TailClip"`, `"DCIM"`).
+    - `mode` (`string`): Explicit permission mode: `"ro"` (read-only) or `"rw"` (read-write). **Only `id == "tailclip"` may advertise `"rw"`; all other shares are strictly `"ro"`.**
 
 ### 11.2 Android `FileExplorerServer` HTTP/1.1 Endpoints
 All endpoints bind strictly to Android's Tailscale IPv4 (`100.64.0.0/10`) and require the **same 256-bit Bearer token** (`Authorization: Bearer <64-hex>`) using constant-time comparison (`401 Unauthorized` on failure).
 
-**Path Jailing Invariant:** Every `path`, `from`, and `to` query parameter is a relative POSIX path inside the target share (`""` or `"/"` means share root). Servers MUST reject any path containing `..` segments, backslashes `\`, or NUL bytes with `400 Bad Request` (`{"error":"invalid_path"}`).
+**Path Containment Invariant:** Every `path`, `from`, and `to` query parameter is a relative POSIX path inside the target share (`""` means share root). Servers MUST reject any path containing `..` segments, leading `/` (absolute paths), `//`, backslashes `\`, NUL bytes, or symlink escapes outside the share root with `400 Bad Request` (`{"error":"invalid_path"}`).
 
-**Permission Invariant:** Any mutating request (`PUT /fs/write`, `POST /fs/mkdir`, `DELETE /fs/delete`, `POST /fs/rename`) targeting a share with `mode == "ro"` MUST be rejected with `403 Forbidden` (`{"error":"read_only"}`).
+**Permission & Non-Destructive Invariants:**
+- Only share `id == "tailclip"` (when enabled as `"rw"`) permits mutating requests. Any mutating request (`PUT /fs/write`, `POST /fs/mkdir`, `DELETE /fs/delete`, `POST /fs/rename`) targeting any other share or a read-only share MUST be rejected with `403 Forbidden` (`{"error":"read_only"}`).
+- The hidden trash folder `.tailclip-trash` is omitted from `GET /fs/list` and returns `404 Not Found` (`{"error":"not_found"}`) on direct HTTP access. There is no HTTP endpoint to empty trash; emptying trash is only possible interactively inside the Android app with confirmation.
 
 | Method & Path | Query Params | Response / Semantics |
 |---|---|---|
-| `GET /fs/shares` | *(none)* | `200 OK` JSON: `{"shares":[{"id":"dcim","name":"DCIM","mode":"ro"}]}` |
-| `GET /fs/list` | `share`, `path` (default `""`) | `200 OK` JSON: `{"entries":[{"name":"IMG_001.jpg","is_dir":false,"size":2451200,"mtime_ms":1734300000000}]}` |
-| `GET /fs/stat` | `share`, `path` | `200 OK` JSON: `{"name":"IMG_001.jpg","is_dir":false,"size":2451200,"mtime_ms":1734300000000}` (`404` if missing) |
+| `GET /fs/shares` | *(none)* | `200 OK` JSON: `{"shares":[{"id":"tailclip","name":"TailClip","mode":"rw"},{"id":"dcim","name":"DCIM","mode":"ro"}]}` |
+| `GET /fs/list` | `share`, `path` (default `""`) | `200 OK` JSON: `{"entries":[{"name":"IMG_001.jpg","is_dir":false,"size":2451200,"mtime_ms":1734300000000}]}` (`.tailclip-trash` omitted) |
+| `GET /fs/stat` | `share`, `path` | `200 OK` JSON: `{"name":"IMG_001.jpg","is_dir":false,"size":2451200,"mtime_ms":1734300000000}` (`404` if missing or `.tailclip-trash`) |
 | `GET /fs/read` | `share`, `path` | Supports `Range: bytes=<start>-<end>` → `206 Partial Content` with `Content-Range: bytes <start>-<end>/<total>`, `Accept-Ranges: bytes`, `Content-Length`. Without `Range` → `200 OK` with exact `Content-Length`. |
-| `PUT /fs/write` | `share`, `path` | Creates/overwrites file (or writes at optional `X-Write-Offset: <uint64>` + optional `X-Truncate: true`). Requires `Content-Length`. Returns `200 OK` `{"ok":true,"size":<bytes>}`. `403` if `ro`. |
-| `POST /fs/mkdir` | `share`, `path` | Creates directory. Returns `200 OK` `{"ok":true}`. `403` if `ro`. |
-| `DELETE /fs/delete` | `share`, `path` | Deletes file or empty directory. Returns `200 OK` `{"ok":true}`. `403` if `ro`. |
-| `POST /fs/rename` | `share`, `from`, `to` | Renames/moves within the same share. Returns `200 OK` `{"ok":true}`. `403` if `ro`. |
+| `PUT /fs/write` | `share`, `path` | Creates or overwrites file (or writes at optional `X-Write-Offset: <uint64>` + optional `X-Truncate: true`). When overwriting an existing file, the previous version is backed up to `.tailclip-trash/<timestamp>/...` first. Requires `Content-Length`. Returns `200 OK` `{"ok":true,"size":<bytes>}`. `403` if not writable. |
+| `POST /fs/mkdir` | `share`, `path` | Creates directory. Returns `200 OK` `{"ok":true}`. `403` if not writable. |
+| `DELETE /fs/delete` | `share`, `path` | **Soft delete:** moves the file or whole directory (no recursive child deletion) into `.tailclip-trash/<timestamp>/...`. Returns `200 OK` `{"ok":true,"trashed_to":".tailclip-trash/<timestamp>/..."}`. `403` if not writable. |
+| `POST /fs/rename` | `share`, `from`, `to` | Renames/moves within the same share without clobbering. Returns `200 OK` `{"ok":true}`, `409 Conflict` (`{"error":"already_exists"}`) if destination already exists, or `403` if not writable. |
 
 ---
 

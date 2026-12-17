@@ -21,6 +21,7 @@ import java.io.File
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.Socket
+import java.nio.file.Files
 
 class FileExplorerProtocolTest {
 
@@ -30,8 +31,11 @@ class FileExplorerProtocolTest {
     private val validToken = "a1b2c3d4".repeat(8)
     private val httpClient = OkHttpClient()
 
+    private lateinit var tailclipDir: File
     private lateinit var dcimDir: File
     private lateinit var documentsDir: File
+    private lateinit var customDir: File
+    private lateinit var outsideDir: File
     private lateinit var store: SafShareStore
     private lateinit var server: FileExplorerServer
     private lateinit var baseUrl: String
@@ -39,13 +43,27 @@ class FileExplorerProtocolTest {
 
     @Before
     fun setUp() {
+        tailclipDir = tempFolder.newFolder("tailclip")
         dcimDir = tempFolder.newFolder("dcim")
         documentsDir = tempFolder.newFolder("documents")
+        customDir = tempFolder.newFolder("custom")
+        outsideDir = tempFolder.newFolder("outside")
 
         File(dcimDir, "alphabet.txt").writeText("abcdefghijklmnopqrstuvwxyz")
         File(dcimDir, "sub").mkdirs()
         File(dcimDir, "sub/photo.jpg").writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))
+        File(documentsDir, "report.txt").writeText("do not modify")
+        File(customDir, "notes.txt").writeText("custom readonly")
+        File(outsideDir, "secret.txt").writeText("top secret outside share")
 
+        val tailclipShare = ShareEntry(
+            id = ShareConfigStore.TAILCLIP_ID,
+            name = "TailClip",
+            treeUri = "content://test/tailclip",
+            mode = ShareMode.RW,
+            isPreset = true,
+            enabled = true
+        )
         val dcimShare = ShareEntry(
             id = "dcim",
             name = "DCIM",
@@ -54,7 +72,9 @@ class FileExplorerProtocolTest {
             isPreset = true,
             enabled = true
         )
-        val documentsShare = ShareEntry(
+        // Deliberately force ShareMode.RW on documents and custom in-memory to prove
+        // that both server and store still reject all writes with 403 read_only.
+        val documentsShareForcedRw = ShareEntry(
             id = "documents",
             name = "Documents",
             treeUri = "content://test/documents",
@@ -62,11 +82,21 @@ class FileExplorerProtocolTest {
             isPreset = true,
             enabled = true
         )
+        val customShareForcedRw = ShareEntry(
+            id = "custom_notes",
+            name = "Notes",
+            treeUri = "content://test/custom",
+            mode = ShareMode.RW,
+            isPreset = false,
+            enabled = true
+        )
 
         val backend = FileShareBackend(
             listOf(
+                tailclipShare to tailclipDir,
                 dcimShare to dcimDir,
-                documentsShare to documentsDir
+                documentsShareForcedRw to documentsDir,
+                customShareForcedRw to customDir
             )
         )
         store = SafShareStore(backend = backend, cacheTtlMs = SafShareStore.DEFAULT_CACHE_TTL_MS)
@@ -87,23 +117,35 @@ class FileExplorerProtocolTest {
     }
 
     @Test
-    fun presets_onlyContainDcimRoAndDocumentsRw() {
-        assertEquals(2, ShareConfigStore.PRESETS.size)
-        assertEquals("dcim", ShareConfigStore.PRESETS[0].id)
-        assertEquals("DCIM", ShareConfigStore.PRESETS[0].name)
-        assertEquals(ShareMode.RO, ShareConfigStore.PRESETS[0].defaultMode)
-        assertEquals("DCIM", ShareConfigStore.PRESETS[0].initialSubpath)
+    fun presets_includeTailclipRwAndDcimDocumentsRoOnly() {
+        assertEquals(3, ShareConfigStore.PRESETS.size)
 
-        assertEquals("documents", ShareConfigStore.PRESETS[1].id)
-        assertEquals("Documents", ShareConfigStore.PRESETS[1].name)
-        assertEquals(ShareMode.RW, ShareConfigStore.PRESETS[1].defaultMode)
-        assertEquals("Documents", ShareConfigStore.PRESETS[1].initialSubpath)
+        assertEquals("tailclip", ShareConfigStore.PRESETS[0].id)
+        assertEquals("TailClip", ShareConfigStore.PRESETS[0].name)
+        assertEquals(ShareMode.RW, ShareConfigStore.PRESETS[0].defaultMode)
+        assertEquals("Download/TailClip", ShareConfigStore.PRESETS[0].initialSubpath)
 
-        assertTrue(ShareConfigStore.PRESETS.none { it.id == "downloads" })
+        assertEquals("dcim", ShareConfigStore.PRESETS[1].id)
+        assertEquals("DCIM", ShareConfigStore.PRESETS[1].name)
+        assertEquals(ShareMode.RO, ShareConfigStore.PRESETS[1].defaultMode)
+        assertEquals("DCIM", ShareConfigStore.PRESETS[1].initialSubpath)
+
+        assertEquals("documents", ShareConfigStore.PRESETS[2].id)
+        assertEquals("Documents", ShareConfigStore.PRESETS[2].name)
+        assertEquals(ShareMode.RO, ShareConfigStore.PRESETS[2].defaultMode)
+        assertEquals("Documents", ShareConfigStore.PRESETS[2].initialSubpath)
+
+        // Default config has tailclip ON+RW (ungranted until user taps picker); others are OFF.
+        val defaults = ShareConfigStore.deserializeSharesWithDefaults("")
+        assertEquals(1, defaults.size)
+        assertEquals(ShareConfigStore.TAILCLIP_ID, defaults[0].id)
+        assertEquals(ShareMode.RW, defaults[0].mode)
+        assertTrue(defaults[0].enabled)
+        assertFalse(defaults[0].isActive) // inactive until SAF treeUri is granted
     }
 
     @Test
-    fun bearerAuth_rejectsMissingAndInvalidTokenWith401() {
+    fun bearerAuth_rejectsMissingAndInvalidTokenWith401_andCoercesShareModes() {
         val noAuthReq = Request.Builder()
             .url("$baseUrl/fs/shares")
             .get()
@@ -130,19 +172,26 @@ class FileExplorerProtocolTest {
             assertEquals(200, resp.code)
             val body = JSONObject(resp.body!!.string())
             val shares = body.getJSONArray("shares")
-            assertEquals(2, shares.length())
-            assertEquals("dcim", shares.getJSONObject(0).getString("id"))
-            assertEquals("ro", shares.getJSONObject(0).getString("mode"))
-            assertEquals("documents", shares.getJSONObject(1).getString("id"))
-            assertEquals("rw", shares.getJSONObject(1).getString("mode"))
+            assertEquals(4, shares.length())
+            assertEquals("tailclip", shares.getJSONObject(0).getString("id"))
+            assertEquals("rw", shares.getJSONObject(0).getString("mode"))
+            assertEquals("dcim", shares.getJSONObject(1).getString("id"))
+            assertEquals("ro", shares.getJSONObject(1).getString("mode"))
+            // Even though documents & custom_notes were forced RW in memory, server advertises ro.
+            assertEquals("documents", shares.getJSONObject(2).getString("id"))
+            assertEquals("ro", shares.getJSONObject(2).getString("mode"))
+            assertEquals("custom_notes", shares.getJSONObject(3).getString("id"))
+            assertEquals("ro", shares.getJSONObject(3).getString("mode"))
         }
     }
 
     @Test
-    fun pathTraversal_rejectedWith400InvalidPath() {
+    fun pathContainment_rejectsTraversalAbsolutePathsAndSymlinkEscapesWith400() {
         val badPaths = listOf(
             "..%2Fsecret.txt",
             "%2F..%2Fsecret.txt",
+            "%2Fetc%2Fpasswd",
+            "%2Falphabet.txt",
             "sub%2F..%2F..%2Fsecret.txt",
             "sub%5Cfile.txt",
             "file%00.txt",
@@ -156,41 +205,236 @@ class FileExplorerProtocolTest {
                 assertEquals("invalid_path", body.getString("error"))
             }
         }
+
+        // Symlink pointing outside share root must be rejected.
+        val escapeLink = File(tailclipDir, "escape.txt").toPath()
+        Files.createSymbolicLink(escapeLink, File(outsideDir, "secret.txt").toPath())
+        val danglingEscapeLink = File(tailclipDir, "dangling_escape.txt").toPath()
+        Files.createSymbolicLink(danglingEscapeLink, File(outsideDir, "does_not_exist.txt").toPath())
+
+        httpClient.newCall(authedRequest("/fs/stat?share=tailclip&path=escape.txt").get().build()).execute().use { resp ->
+            assertEquals(400, resp.code)
+            assertEquals("invalid_path", JSONObject(resp.body!!.string()).getString("error"))
+        }
+        httpClient.newCall(authedRequest("/fs/read?share=tailclip&path=escape.txt").get().build()).execute().use { resp ->
+            assertEquals(400, resp.code)
+            assertEquals("invalid_path", JSONObject(resp.body!!.string()).getString("error"))
+        }
+        httpClient.newCall(authedRequest("/fs/delete?share=tailclip&path=escape.txt").delete().build()).execute().use { resp ->
+            assertEquals(400, resp.code)
+            assertEquals("invalid_path", JSONObject(resp.body!!.string()).getString("error"))
+        }
+        httpClient.newCall(
+            authedRequest("/fs/write?share=tailclip&path=dangling_escape.txt")
+                .put("pwned".toRequestBody("text/plain".toMediaType()))
+                .build()
+        ).execute().use { resp ->
+            assertEquals(400, resp.code)
+            assertEquals("invalid_path", JSONObject(resp.body!!.string()).getString("error"))
+        }
+        assertTrue("Outside file must remain untouched", File(outsideDir, "secret.txt").exists())
+        assertFalse("Dangling symlink target outside root must not be created", File(outsideDir, "does_not_exist.txt").exists())
     }
 
     @Test
-    fun readOnlyShare_rejectsAllMutatingOperationsWith403() {
-        val writeReq = authedRequest("/fs/write?share=dcim&path=blocked.txt")
-            .put("hello".toRequestBody("text/plain".toMediaType()))
-            .build()
-        httpClient.newCall(writeReq).execute().use { resp ->
-            assertEquals(403, resp.code)
-            assertEquals("read_only", JSONObject(resp.body!!.string()).getString("error"))
+    fun nonTailclipShares_rejectAllWritesWith403EvenWhenRwForcedInConfig() {
+        val protectedShares = listOf(
+            "dcim" to "alphabet.txt",
+            "documents" to "report.txt",
+            "custom_notes" to "notes.txt"
+        )
+        for ((shareId, existingFile) in protectedShares) {
+            val writeReq = authedRequest("/fs/write?share=$shareId&path=blocked.txt")
+                .put("hello".toRequestBody("text/plain".toMediaType()))
+                .build()
+            httpClient.newCall(writeReq).execute().use { resp ->
+                assertEquals("Expected 403 write on $shareId", 403, resp.code)
+                assertEquals("read_only", JSONObject(resp.body!!.string()).getString("error"))
+            }
+
+            val mkdirReq = authedRequest("/fs/mkdir?share=$shareId&path=newdir")
+                .post(ByteArray(0).toRequestBody(null))
+                .build()
+            httpClient.newCall(mkdirReq).execute().use { resp ->
+                assertEquals("Expected 403 mkdir on $shareId", 403, resp.code)
+                assertEquals("read_only", JSONObject(resp.body!!.string()).getString("error"))
+            }
+
+            val deleteReq = authedRequest("/fs/delete?share=$shareId&path=$existingFile")
+                .delete()
+                .build()
+            httpClient.newCall(deleteReq).execute().use { resp ->
+                assertEquals("Expected 403 delete on $shareId", 403, resp.code)
+                assertEquals("read_only", JSONObject(resp.body!!.string()).getString("error"))
+            }
+
+            val renameReq = authedRequest("/fs/rename?share=$shareId&from=$existingFile&to=renamed.txt")
+                .post(ByteArray(0).toRequestBody(null))
+                .build()
+            httpClient.newCall(renameReq).execute().use { resp ->
+                assertEquals("Expected 403 rename on $shareId", 403, resp.code)
+                assertEquals("read_only", JSONObject(resp.body!!.string()).getString("error"))
+            }
         }
 
-        val mkdirReq = authedRequest("/fs/mkdir?share=dcim&path=newdir")
-            .post(ByteArray(0).toRequestBody(null))
-            .build()
-        httpClient.newCall(mkdirReq).execute().use { resp ->
-            assertEquals(403, resp.code)
-            assertEquals("read_only", JSONObject(resp.body!!.string()).getString("error"))
+        // Verify original files were completely untouched.
+        assertEquals("do not modify", File(documentsDir, "report.txt").readText())
+        assertEquals("custom readonly", File(customDir, "notes.txt").readText())
+    }
+
+    @Test
+    fun tailclip_softDeleteMovesToTrashAndDataIsRecoverable_andTrashHiddenFromListings() {
+        // Create a folder with a nested file in tailclip.
+        httpClient.newCall(
+            authedRequest("/fs/mkdir?share=tailclip&path=projects").post(ByteArray(0).toRequestBody(null)).build()
+        ).execute().use { assertEquals(200, it.code) }
+
+        httpClient.newCall(
+            authedRequest("/fs/write?share=tailclip&path=projects/note.txt")
+                .put("precious data".toRequestBody("text/plain".toMediaType()))
+                .build()
+        ).execute().use { assertEquals(200, it.code) }
+
+        // Soft-delete the file.
+        val trashedFilePath: String
+        httpClient.newCall(
+            authedRequest("/fs/delete?share=tailclip&path=projects/note.txt").delete().build()
+        ).execute().use { resp ->
+            assertEquals(200, resp.code)
+            val body = JSONObject(resp.body!!.string())
+            assertTrue(body.getBoolean("ok"))
+            trashedFilePath = body.getString("trashed_to")
+            assertTrue(trashedFilePath.startsWith("$TRASH_DIR_NAME/"))
+            assertTrue(trashedFilePath.endsWith("/projects/note.txt"))
         }
 
-        val deleteReq = authedRequest("/fs/delete?share=dcim&path=alphabet.txt")
-            .delete()
-            .build()
-        httpClient.newCall(deleteReq).execute().use { resp ->
-            assertEquals(403, resp.code)
-            assertEquals("read_only", JSONObject(resp.body!!.string()).getString("error"))
+        // Gone from live path, but intact and recoverable in .tailclip-trash/<timestamp>/...
+        assertFalse(File(tailclipDir, "projects/note.txt").exists())
+        val recoveredFile = File(tailclipDir, trashedFilePath)
+        assertTrue("Deleted file must exist in trash", recoveredFile.exists())
+        assertEquals("precious data", recoveredFile.readText())
+
+        // Create another file in projects/ and soft-delete the NON-EMPTY folder as a whole (no recursive delete).
+        httpClient.newCall(
+            authedRequest("/fs/write?share=tailclip&path=projects/keep.txt")
+                .put("folder child".toRequestBody("text/plain".toMediaType()))
+                .build()
+        ).execute().use { assertEquals(200, it.code) }
+
+        val trashedDirPath: String
+        httpClient.newCall(
+            authedRequest("/fs/delete?share=tailclip&path=projects").delete().build()
+        ).execute().use { resp ->
+            assertEquals(200, resp.code)
+            val body = JSONObject(resp.body!!.string())
+            assertTrue(body.getBoolean("ok"))
+            trashedDirPath = body.getString("trashed_to")
+        }
+        assertFalse(File(tailclipDir, "projects").exists())
+        assertEquals("folder child", File(tailclipDir, "$trashedDirPath/keep.txt").readText())
+
+        // Trash directory must be hidden from /fs/list and return 404 on direct access.
+        httpClient.newCall(authedRequest("/fs/list?share=tailclip&path=").get().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            val entries = JSONObject(resp.body!!.string()).getJSONArray("entries")
+            for (i in 0 until entries.length()) {
+                assertFalse(
+                    "Trash dir must never appear in listings",
+                    entries.getJSONObject(i).getString("name") == TRASH_DIR_NAME
+                )
+            }
+        }
+        httpClient.newCall(authedRequest("/fs/stat?share=tailclip&path=$TRASH_DIR_NAME").get().build()).execute().use {
+            assertEquals(404, it.code)
+        }
+        httpClient.newCall(authedRequest("/fs/list?share=tailclip&path=$TRASH_DIR_NAME").get().build()).execute().use {
+            assertEquals(404, it.code)
         }
 
-        val renameReq = authedRequest("/fs/rename?share=dcim&from=alphabet.txt&to=renamed.txt")
+        // Only app-UI emptyTrash() permanently removes trash contents.
+        val emptied = store.emptyTrash()
+        assertTrue("Expected at least 2 trash entries emptied", emptied >= 2)
+        assertFalse(File(tailclipDir, TRASH_DIR_NAME).exists())
+    }
+
+    @Test
+    fun tailclip_overwriteBacksUpOldVersionToTrash() {
+        // Create initial file.
+        httpClient.newCall(
+            authedRequest("/fs/write?share=tailclip&path=doc.txt")
+                .put("version 1".toRequestBody("text/plain".toMediaType()))
+                .build()
+        ).execute().use { assertEquals(200, it.code) }
+
+        // Full overwrite must back up version 1 to trash before writing version 2.
+        httpClient.newCall(
+            authedRequest("/fs/write?share=tailclip&path=doc.txt")
+                .put("version 2".toRequestBody("text/plain".toMediaType()))
+                .build()
+        ).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals(9L, JSONObject(resp.body!!.string()).getLong("size"))
+        }
+
+        // Live file has version 2.
+        httpClient.newCall(authedRequest("/fs/read?share=tailclip&path=doc.txt").get().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals("version 2", resp.body!!.string())
+        }
+
+        // Trash contains version 1.
+        val trashRoot = File(tailclipDir, TRASH_DIR_NAME)
+        val backups = trashRoot.walkTopDown().filter { it.isFile && it.name == "doc.txt" }.toList()
+        assertEquals(1, backups.size)
+        assertEquals("version 1", backups[0].readText())
+    }
+
+    @Test
+    fun tailclip_renameNeverOverwritesExistingDestinationReturns409() {
+        File(tailclipDir, "source.txt").writeText("from source")
+        File(tailclipDir, "existing.txt").writeText("do not clobber")
+
+        val renameReq = authedRequest("/fs/rename?share=tailclip&from=source.txt&to=existing.txt")
             .post(ByteArray(0).toRequestBody(null))
             .build()
         httpClient.newCall(renameReq).execute().use { resp ->
-            assertEquals(403, resp.code)
-            assertEquals("read_only", JSONObject(resp.body!!.string()).getString("error"))
+            assertEquals(409, resp.code)
+            assertEquals("already_exists", JSONObject(resp.body!!.string()).getString("error"))
         }
+
+        // Both files must remain intact.
+        assertEquals("from source", File(tailclipDir, "source.txt").readText())
+        assertEquals("do not clobber", File(tailclipDir, "existing.txt").readText())
+
+        // Rename to a non-existing target succeeds.
+        val okRenameReq = authedRequest("/fs/rename?share=tailclip&from=source.txt&to=moved.txt")
+            .post(ByteArray(0).toRequestBody(null))
+            .build()
+        httpClient.newCall(okRenameReq).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertTrue(JSONObject(resp.body!!.string()).getBoolean("ok"))
+        }
+        assertFalse(File(tailclipDir, "source.txt").exists())
+        assertEquals("from source", File(tailclipDir, "moved.txt").readText())
+    }
+
+    @Test
+    fun persistedRwOnNonTailclipShares_migratesToRoOnLoad() {
+        val legacyJson = """
+            [
+              {"id":"tailclip","name":"TailClip","tree_uri":"content://tree/tailclip","mode":"rw","is_preset":true,"enabled":true},
+              {"id":"dcim","name":"DCIM","tree_uri":"content://tree/dcim","mode":"rw","is_preset":true,"enabled":true},
+              {"id":"documents","name":"Documents","tree_uri":"content://tree/documents","mode":"rw","is_preset":true,"enabled":true},
+              {"id":"custom_1a2b3c4d","name":"Notes","tree_uri":"content://tree/notes","mode":"rw","is_preset":false,"enabled":true}
+            ]
+        """.trimIndent()
+
+        val migrated = ShareConfigStore.deserializeShares(legacyJson)
+        assertEquals(4, migrated.size)
+        assertEquals(ShareMode.RW, migrated.first { it.id == "tailclip" }.mode)
+        assertEquals(ShareMode.RO, migrated.first { it.id == "dcim" }.mode)
+        assertEquals(ShareMode.RO, migrated.first { it.id == "documents" }.mode)
+        assertEquals(ShareMode.RO, migrated.first { it.id == "custom_1a2b3c4d" }.mode)
     }
 
     @Test
@@ -270,9 +514,9 @@ class FileExplorerProtocolTest {
     }
 
     @Test
-    fun rwShare_supportsWriteOffsetTruncateMkdirRenameDelete() {
+    fun tailclipShare_supportsWriteOffsetTruncateMkdirRename() {
         // 1. mkdir
-        val mkdirReq = authedRequest("/fs/mkdir?share=documents&path=projects")
+        val mkdirReq = authedRequest("/fs/mkdir?share=tailclip&path=projects")
             .post(ByteArray(0).toRequestBody(null))
             .build()
         httpClient.newCall(mkdirReq).execute().use { resp ->
@@ -281,7 +525,7 @@ class FileExplorerProtocolTest {
         }
 
         // 2. write full file
-        val writeReq = authedRequest("/fs/write?share=documents&path=projects/note.txt")
+        val writeReq = authedRequest("/fs/write?share=tailclip&path=projects/note.txt")
             .put("hello world".toRequestBody("text/plain".toMediaType()))
             .build()
         httpClient.newCall(writeReq).execute().use { resp ->
@@ -292,7 +536,7 @@ class FileExplorerProtocolTest {
         }
 
         // 3. write at X-Write-Offset with X-Truncate
-        val patchReq = authedRequest("/fs/write?share=documents&path=projects/note.txt")
+        val patchReq = authedRequest("/fs/write?share=tailclip&path=projects/note.txt")
             .header("X-Write-Offset", "6")
             .header("X-Truncate", "true")
             .put("mac".toRequestBody("text/plain".toMediaType()))
@@ -305,14 +549,14 @@ class FileExplorerProtocolTest {
         }
 
         // Verify updated content
-        val readReq = authedRequest("/fs/read?share=documents&path=projects/note.txt").get().build()
+        val readReq = authedRequest("/fs/read?share=tailclip&path=projects/note.txt").get().build()
         httpClient.newCall(readReq).execute().use { resp ->
             assertEquals(200, resp.code)
             assertEquals("hello mac", resp.body!!.string())
         }
 
         // 4. rename file
-        val renameReq = authedRequest("/fs/rename?share=documents&from=projects/note.txt&to=projects/final.txt")
+        val renameReq = authedRequest("/fs/rename?share=tailclip&from=projects/note.txt&to=projects/final.txt")
             .post(ByteArray(0).toRequestBody(null))
             .build()
         httpClient.newCall(renameReq).execute().use { resp ->
@@ -320,24 +564,10 @@ class FileExplorerProtocolTest {
             assertTrue(JSONObject(resp.body!!.string()).getBoolean("ok"))
         }
 
-        // Verify old name is gone and new name exists
-        httpClient.newCall(authedRequest("/fs/stat?share=documents&path=projects/note.txt").get().build()).execute().use {
+        httpClient.newCall(authedRequest("/fs/stat?share=tailclip&path=projects/note.txt").get().build()).execute().use {
             assertEquals(404, it.code)
         }
-        httpClient.newCall(authedRequest("/fs/stat?share=documents&path=projects/final.txt").get().build()).execute().use {
-            assertEquals(200, it.code)
-        }
-
-        // 5. delete non-empty dir fails with 409
-        httpClient.newCall(authedRequest("/fs/delete?share=documents&path=projects").delete().build()).execute().use {
-            assertEquals(409, it.code)
-        }
-
-        // 6. delete file then empty dir
-        httpClient.newCall(authedRequest("/fs/delete?share=documents&path=projects/final.txt").delete().build()).execute().use {
-            assertEquals(200, it.code)
-        }
-        httpClient.newCall(authedRequest("/fs/delete?share=documents&path=projects").delete().build()).execute().use {
+        httpClient.newCall(authedRequest("/fs/stat?share=tailclip&path=projects/final.txt").get().build()).execute().use {
             assertEquals(200, it.code)
         }
     }
@@ -361,7 +591,7 @@ class FileExplorerProtocolTest {
             val resp1 = readRawHttpResponse(input)
             assertEquals(200, resp1.statusCode)
             assertEquals("keep-alive", resp1.headers["connection"])
-            assertEquals(2, JSONObject(resp1.body).getJSONArray("shares").length())
+            assertEquals(4, JSONObject(resp1.body).getJSONArray("shares").length())
 
             // Request 2 on the SAME socket
             out.write(
@@ -406,7 +636,7 @@ class FileExplorerProtocolTest {
         var statCalls = 0
         val dcimShare = ShareEntry("dcim", "DCIM", "content://test/dcim", ShareMode.RO, isPreset = true, enabled = true)
         val delegate = FileShareBackend(listOf(dcimShare to dcimDir))
-        val countingBackend = object : ShareBackend by delegate {
+        val countingBackend = object : ReadOnlyBackend by delegate {
             override fun list(shareId: String, segments: List<String>): List<FsEntry> {
                 listCalls++
                 return delegate.list(shareId, segments)
@@ -461,11 +691,12 @@ class FileExplorerProtocolTest {
         assertEquals("clipboard", disabledCaps.getString(0))
         assertFalse(disabledJson.has("fs_server"))
 
-        // With active fs_server
+        // With active fs_server: only tailclip advertises rw; documents/custom are coerced to ro.
         val fsInfo = FsServerInfo(
             host = "100.64.0.42",
             port = 49152,
             shares = listOf(
+                ShareEntry("tailclip", "TailClip", "content://tailclip", ShareMode.RW, isPreset = true, enabled = true),
                 ShareEntry("dcim", "DCIM", "content://dcim", ShareMode.RO, isPreset = true, enabled = true),
                 ShareEntry("documents", "Documents", "content://docs", ShareMode.RW, isPreset = true, enabled = true),
                 ShareEntry("custom_a1b2c3d4", "Projects", "content://proj", ShareMode.RW, isPreset = false, enabled = false)
@@ -481,23 +712,28 @@ class FileExplorerProtocolTest {
         assertEquals("100.64.0.42", fsObj.getString("host"))
         assertEquals(49152, fsObj.getInt("port"))
         val shares = fsObj.getJSONArray("shares")
-        assertEquals(2, shares.length())
-        assertEquals("dcim", shares.getJSONObject(0).getString("id"))
-        assertEquals("DCIM", shares.getJSONObject(0).getString("name"))
-        assertEquals("ro", shares.getJSONObject(0).getString("mode"))
-        assertEquals("documents", shares.getJSONObject(1).getString("id"))
-        assertEquals("rw", shares.getJSONObject(1).getString("mode"))
+        assertEquals(3, shares.length())
+        assertEquals("tailclip", shares.getJSONObject(0).getString("id"))
+        assertEquals("rw", shares.getJSONObject(0).getString("mode"))
+        assertEquals("dcim", shares.getJSONObject(1).getString("id"))
+        assertEquals("ro", shares.getJSONObject(1).getString("mode"))
+        assertEquals("documents", shares.getJSONObject(2).getString("id"))
+        assertEquals("ro", shares.getJSONObject(2).getString("mode"))
     }
 
     @Test
     fun shareConfigSerializationAndTailscaleIpv4Helpers() {
         val original = listOf(
+            ShareEntry("tailclip", "TailClip", "content://tree/tailclip", ShareMode.RW, isPreset = true, enabled = true),
             ShareEntry("dcim", "DCIM", "content://tree/dcim", ShareMode.RO, isPreset = true, enabled = true),
             ShareEntry("custom_1a2b3c4d", "Notes", "content://tree/notes", ShareMode.RW, isPreset = false, enabled = false)
         )
         val raw = ShareConfigStore.serializeShares(original)
         val restored = ShareConfigStore.deserializeShares(raw)
-        assertEquals(original, restored)
+        assertEquals(ShareMode.RW, restored[0].mode)
+        assertEquals(ShareMode.RO, restored[1].mode)
+        // Custom share is coerced to RO on serialization and deserialization.
+        assertEquals(ShareMode.RO, restored[2].mode)
 
         assertTrue(FileExplorerServer.isTailscaleIpv4(InetAddress.getByName("100.64.0.1").address))
         assertTrue(FileExplorerServer.isTailscaleIpv4(InetAddress.getByName("100.127.255.254").address))

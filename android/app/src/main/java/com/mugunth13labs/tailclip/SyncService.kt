@@ -23,8 +23,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.mugunth13labs.tailclip.fs.FileExplorerServer
 import com.mugunth13labs.tailclip.fs.FsServerInfo
-import com.mugunth13labs.tailclip.fs.SafShareBackend
+import com.mugunth13labs.tailclip.fs.SafReadOnlyBackend
 import com.mugunth13labs.tailclip.fs.SafShareStore
+import com.mugunth13labs.tailclip.fs.SafTailclipWritableBackend
 import com.mugunth13labs.tailclip.fs.ShareConfigStore
 import com.mugunth13labs.tailclip.fs.ShareEntry
 import kotlinx.coroutines.CoroutineScope
@@ -73,7 +74,14 @@ class SyncService : Service() {
         super.onCreate()
         config = TailClipConfig(this)
         shareConfigStore = ShareConfigStore(this)
-        safShareStore = SafShareStore(SafShareBackend(this) { latestEnabledShares })
+        val readOnlyBackend = SafReadOnlyBackend(this) { latestEnabledShares }
+        val tailclipWritableBackend = SafTailclipWritableBackend(this) {
+            latestEnabledShares.filter { it.id == ShareConfigStore.TAILCLIP_ID }
+        }
+        safShareStore = SafShareStore(
+            backend = readOnlyBackend,
+            writableBackend = tailclipWritableBackend
+        )
         fileExplorerServer = FileExplorerServer(
             store = safShareStore,
             tokenProvider = { latestToken }

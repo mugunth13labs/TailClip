@@ -20,6 +20,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import com.mugunth13labs.tailclip.fs.FsServerInfo
+import com.mugunth13labs.tailclip.fs.ShareConfigStore
 import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
@@ -710,7 +711,7 @@ class SyncClient(
                         JSONObject()
                             .put("id", share.id)
                             .put("name", share.name)
-                            .put("mode", share.mode.wireValue)
+                            .put("mode", ShareConfigStore.coerceMode(share.id, share.mode).wireValue)
                     )
                 }
                 obj.put(

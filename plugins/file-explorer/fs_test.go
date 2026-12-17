@@ -48,7 +48,7 @@ type mockAndroidFS struct {
 func newMockAndroidFS() *mockAndroidFS {
 	shares := []Share{
 		{ID: "dcim", Name: "DCIM", Mode: "ro"},
-		{ID: "downloads", Name: "Downloads", Mode: "rw"},
+		{ID: "tailclip", Name: "TailClip", Mode: "rw"},
 	}
 	byID := make(map[string]Share, len(shares))
 	files := make(map[string]map[string]*mockNode, len(shares))
@@ -66,7 +66,7 @@ func newMockAndroidFS() *mockAndroidFS {
 		data:    []byte("fake-jpeg-bytes-12345"),
 		mtimeMs: now,
 	}
-	files["downloads"]["readme.txt"] = &mockNode{
+	files["tailclip"]["readme.txt"] = &mockNode{
 		isDir:   false,
 		data:    []byte("hello from android downloads"),
 		mtimeMs: now,
@@ -436,14 +436,14 @@ func TestVirtualRootListingAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadDir(/): %v", err)
 	}
-	if len(entries) != 2 || entries[0].Name() != "DCIM" || entries[1].Name() != "Downloads" {
+	if len(entries) != 2 || entries[0].Name() != "DCIM" || entries[1].Name() != "TailClip" {
 		t.Fatalf("unexpected root entries: %+v", entries)
 	}
 	if entries[0].Mode().Perm() != 0o555 {
 		t.Fatalf("expected ro share DCIM mode 0555, got %o", entries[0].Mode().Perm())
 	}
 	if entries[1].Mode().Perm() != 0o755 {
-		t.Fatalf("expected rw share Downloads mode 0755, got %o", entries[1].Mode().Perm())
+		t.Fatalf("expected rw share TailClip mode 0755, got %o", entries[1].Mode().Perm())
 	}
 
 	// Verify file modes inside ro vs rw shares.
@@ -455,7 +455,7 @@ func TestVirtualRootListingAndPermissions(t *testing.T) {
 		t.Fatalf("expected ro file mode 0444, got %o", roFile.Mode().Perm())
 	}
 
-	rwFile, err := vfs.Stat("/Downloads/readme.txt")
+	rwFile, err := vfs.Stat("/TailClip/readme.txt")
 	if err != nil {
 		t.Fatalf("Stat rw file: %v", err)
 	}
@@ -504,16 +504,16 @@ func TestReadWriteShareMutations(t *testing.T) {
 	_, _, _, vfs := newTestEnv(t)
 
 	// MkdirAll
-	if err := vfs.MkdirAll("/Downloads/notes/2026", 0o755); err != nil {
+	if err := vfs.MkdirAll("/TailClip/notes/2026", 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	info, err := vfs.Stat("/Downloads/notes/2026")
+	info, err := vfs.Stat("/TailClip/notes/2026")
 	if err != nil || !info.IsDir() {
 		t.Fatalf("Stat created dir: info=%v err=%v", info, err)
 	}
 
 	// Create + Write
-	f, err := vfs.Create("/Downloads/notes/2026/hello.txt")
+	f, err := vfs.Create("/TailClip/notes/2026/hello.txt")
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -525,7 +525,7 @@ func TestReadWriteShareMutations(t *testing.T) {
 	}
 
 	// Read back
-	rf, err := vfs.Open("/Downloads/notes/2026/hello.txt")
+	rf, err := vfs.Open("/TailClip/notes/2026/hello.txt")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -536,7 +536,7 @@ func TestReadWriteShareMutations(t *testing.T) {
 	}
 
 	// Truncate
-	wf, err := vfs.OpenFile("/Downloads/notes/2026/hello.txt", os.O_RDWR, 0o644)
+	wf, err := vfs.OpenFile("/TailClip/notes/2026/hello.txt", os.O_RDWR, 0o644)
 	if err != nil {
 		t.Fatalf("OpenFile RDWR: %v", err)
 	}
@@ -545,7 +545,7 @@ func TestReadWriteShareMutations(t *testing.T) {
 	}
 	_ = wf.Close()
 
-	rf2, err := vfs.Open("/Downloads/notes/2026/hello.txt")
+	rf2, err := vfs.Open("/TailClip/notes/2026/hello.txt")
 	if err != nil {
 		t.Fatalf("Open after truncate: %v", err)
 	}
@@ -556,26 +556,26 @@ func TestReadWriteShareMutations(t *testing.T) {
 	}
 
 	// Rename within share
-	if err := vfs.Rename("/Downloads/notes/2026/hello.txt", "/Downloads/notes/2026/renamed.txt"); err != nil {
+	if err := vfs.Rename("/TailClip/notes/2026/hello.txt", "/TailClip/notes/2026/renamed.txt"); err != nil {
 		t.Fatalf("Rename: %v", err)
 	}
-	if _, err := vfs.Stat("/Downloads/notes/2026/hello.txt"); !errors.Is(err, os.ErrNotExist) {
+	if _, err := vfs.Stat("/TailClip/notes/2026/hello.txt"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected ErrNotExist for old path after rename, got %v", err)
 	}
-	if _, err := vfs.Stat("/Downloads/notes/2026/renamed.txt"); err != nil {
+	if _, err := vfs.Stat("/TailClip/notes/2026/renamed.txt"); err != nil {
 		t.Fatalf("Stat renamed file: %v", err)
 	}
 
 	// Cross-share rename must fail with EXDEV.
-	if err := vfs.Rename("/Downloads/notes/2026/renamed.txt", "/DCIM/renamed.txt"); !errors.Is(err, syscall.EXDEV) {
+	if err := vfs.Rename("/TailClip/notes/2026/renamed.txt", "/DCIM/renamed.txt"); !errors.Is(err, syscall.EXDEV) {
 		t.Fatalf("expected EXDEV on cross-share rename, got %v", err)
 	}
 
 	// Delete
-	if err := vfs.Remove("/Downloads/notes/2026/renamed.txt"); err != nil {
+	if err := vfs.Remove("/TailClip/notes/2026/renamed.txt"); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
-	if _, err := vfs.Stat("/Downloads/notes/2026/renamed.txt"); !errors.Is(err, os.ErrNotExist) {
+	if _, err := vfs.Stat("/TailClip/notes/2026/renamed.txt"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected ErrNotExist after Remove, got %v", err)
 	}
 }
@@ -601,9 +601,9 @@ func TestReadAtRangeStreamingAndBlockCache(t *testing.T) {
 	for i := range payload {
 		payload[i] = byte((i*31 + 17) & 0xff)
 	}
-	mock.setFile("downloads", "bigvideo.bin", payload)
+	mock.setFile("tailclip", "bigvideo.bin", payload)
 
-	f, err := vfs.Open("/Downloads/bigvideo.bin")
+	f, err := vfs.Open("/TailClip/bigvideo.bin")
 	if err != nil {
 		t.Fatalf("Open bigvideo.bin: %v", err)
 	}
@@ -611,7 +611,7 @@ func TestReadAtRangeStreamingAndBlockCache(t *testing.T) {
 
 	mock.resetCalls()
 
-	// 1. Read 1024 bytes at offset 600000 (inside block 1: [524288..1048575]).
+	// 1. Random first read: 1024 bytes at offset 600000 -> fetches 64 KB small block [589824..655359].
 	buf := make([]byte, 1024)
 	n, err := f.ReadAt(buf, 600000)
 	if err != nil || n != 1024 {
@@ -624,21 +624,21 @@ func TestReadAtRangeStreamingAndBlockCache(t *testing.T) {
 		t.Fatalf("expected exactly 1 HTTP Range call, got %d", gotCalls)
 	}
 	ranges := mock.getRangeHeaders()
-	if len(ranges) != 1 || ranges[0] != "bytes=524288-1048575" {
-		t.Fatalf("unexpected Range header: %v", ranges)
+	if len(ranges) != 1 || ranges[0] != "bytes=589824-655359" {
+		t.Fatalf("expected 64KB first-read Range bytes=589824-655359, got %v", ranges)
 	}
 	if client.BlockCacheMisses.Load() != 1 || client.BlockCacheHits.Load() != 0 {
 		t.Fatalf("unexpected cache counters after read #1: hits=%d misses=%d",
 			client.BlockCacheHits.Load(), client.BlockCacheMisses.Load())
 	}
 
-	// 2. Read another slice in block 1 (offset 530000, len 4096) -> must be a cache HIT (0 HTTP calls).
+	// 2. Read another slice in the same 64 KB block (offset 590000, len 4096) -> cache HIT (0 HTTP calls).
 	buf2 := make([]byte, 4096)
-	n, err = f.ReadAt(buf2, 530000)
+	n, err = f.ReadAt(buf2, 590000)
 	if err != nil || n != 4096 {
 		t.Fatalf("ReadAt #2: n=%d err=%v", n, err)
 	}
-	if !bytes.Equal(buf2, payload[530000:534096]) {
+	if !bytes.Equal(buf2, payload[590000:594096]) {
 		t.Fatalf("ReadAt #2 payload mismatch")
 	}
 	if gotCalls := mock.totalCalls.Load(); gotCalls != 1 {
@@ -648,21 +648,36 @@ func TestReadAtRangeStreamingAndBlockCache(t *testing.T) {
 		t.Fatalf("expected 1 block cache hit, got %d", client.BlockCacheHits.Load())
 	}
 
-	// 3. Cross-block read spanning block 1 (hit) and block 2 (miss: [1048576..1572863]).
+	// 3. Sequential read ramp-up: start at offset 0 (64 KB small block), then continue
+	// sequentially at offset 65536 -> ramps up to 512 KB full block [0..524287].
+	mock.resetCalls()
+	seq1 := make([]byte, 64*1024)
+	n, err = f.ReadAt(seq1, 0)
+	if err != nil || n != len(seq1) || !bytes.Equal(seq1, payload[:len(seq1)]) {
+		t.Fatalf("sequential read #1: n=%d err=%v", n, err)
+	}
+	seq2 := make([]byte, 4096)
+	n, err = f.ReadAt(seq2, 64*1024)
+	if err != nil || n != len(seq2) || !bytes.Equal(seq2, payload[64*1024:64*1024+4096]) {
+		t.Fatalf("sequential read #2: n=%d err=%v", n, err)
+	}
+	ranges = mock.getRangeHeaders()
+	if len(ranges) != 2 || ranges[0] != "bytes=0-65535" || ranges[1] != "bytes=0-524287" {
+		t.Fatalf("expected adaptive ramp [bytes=0-65535, bytes=0-524287], got %v", ranges)
+	}
+
+	// 4. Cross-block read spanning block 0 (hit) and block 1 (miss: [524288..1048575]).
 	buf3 := make([]byte, 4096)
-	n, err = f.ReadAt(buf3, 1047000)
+	n, err = f.ReadAt(buf3, 524288-2048)
 	if err != nil || n != 4096 {
-		t.Fatalf("ReadAt #3: n=%d err=%v", n, err)
+		t.Fatalf("ReadAt #4: n=%d err=%v", n, err)
 	}
-	if !bytes.Equal(buf3, payload[1047000:1051096]) {
-		t.Fatalf("ReadAt #3 cross-block payload mismatch")
+	if !bytes.Equal(buf3, payload[524288-2048:524288+2048]) {
+		t.Fatalf("ReadAt #4 cross-block payload mismatch")
 	}
-	if gotCalls := mock.totalCalls.Load(); gotCalls != 2 {
-		t.Fatalf("expected 2 total HTTP Range calls, got %d", gotCalls)
-	}
-	if client.BlockCacheHits.Load() != 2 || client.BlockCacheMisses.Load() != 2 {
-		t.Fatalf("expected hits=2 misses=2, got hits=%d misses=%d",
-			client.BlockCacheHits.Load(), client.BlockCacheMisses.Load())
+	ranges = mock.getRangeHeaders()
+	if len(ranges) != 3 || ranges[2] != "bytes=524288-1048575" {
+		t.Fatalf("expected 512KB cross-block fetch bytes=524288-1048575, got %v", ranges)
 	}
 }
 
@@ -673,9 +688,9 @@ func TestFinderJunkSuppression(t *testing.T) {
 	junkPaths := []string{
 		"/.DS_Store",
 		"/DCIM/.DS_Store",
-		"/Downloads/.DS_Store",
+		"/TailClip/.DS_Store",
 		"/DCIM/Camera/._IMG_001.jpg",
-		"/Downloads/._readme.txt",
+		"/TailClip/._readme.txt",
 		"/.Spotlight-V100",
 		"/.Spotlight-V100/Store-V2",
 		"/DCIM/.Trashes",
@@ -747,8 +762,8 @@ func TestFileTokenProviderAndMetadataCache(t *testing.T) {
 	})
 	defer client.CloseIdleConnections()
 
-	// List /Downloads -> 1 HTTP call, populates both listCache and statCache for children.
-	entries, err := client.List(context.Background(), "downloads", "")
+	// List /TailClip -> 1 HTTP call, populates both listCache and statCache for children.
+	entries, err := client.List(context.Background(), "tailclip", "")
 	if err != nil || len(entries) != 1 || entries[0].Name != "readme.txt" {
 		t.Fatalf("List downloads: entries=%+v err=%v", entries, err)
 	}
@@ -757,10 +772,10 @@ func TestFileTokenProviderAndMetadataCache(t *testing.T) {
 	}
 
 	// Second List + child Stat should both hit LRU cache (0 additional HTTP calls).
-	if _, err := client.List(context.Background(), "downloads", ""); err != nil {
+	if _, err := client.List(context.Background(), "tailclip", ""); err != nil {
 		t.Fatalf("cached List: %v", err)
 	}
-	if _, err := client.Stat(context.Background(), "downloads", "readme.txt"); err != nil {
+	if _, err := client.Stat(context.Background(), "tailclip", "readme.txt"); err != nil {
 		t.Fatalf("cached Stat: %v", err)
 	}
 	if mock.totalCalls.Load() != 1 {
@@ -1006,7 +1021,7 @@ func TestSingleflightDeduplication(t *testing.T) {
 	for i := range payload {
 		payload[i] = byte((i*13 + 7) & 0xff)
 	}
-	mock.setFile("downloads", "photo_grid.bin", payload)
+	mock.setFile("tailclip", "photo_grid.bin", payload)
 
 	// Wrap mock with a small artificial delay so concurrent requests reliably overlap in flight.
 	delayed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1035,7 +1050,7 @@ func TestSingleflightDeduplication(t *testing.T) {
 			<-start
 			off := int64(idx * 4096)
 			buf := make([]byte, 2048)
-			n, err := client.ReadAt(context.Background(), "downloads", "photo_grid.bin", buf, off, int64(len(payload)))
+			n, err := client.ReadAt(context.Background(), "tailclip", "photo_grid.bin", buf, off, int64(len(payload)))
 			if err != nil {
 				errs <- fmt.Errorf("worker %d ReadAt error: %w", idx, err)
 				return
@@ -1069,7 +1084,7 @@ func TestSingleflightDeduplication(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-startList
-			entries, err := client.List(context.Background(), "downloads", "")
+			entries, err := client.List(context.Background(), "tailclip", "")
 			if err != nil {
 				listErrs <- err
 				return
@@ -1099,7 +1114,7 @@ func TestSingleflightDeduplication(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-startStat
-			entry, err := client.Stat(context.Background(), "downloads", "readme.txt")
+			entry, err := client.Stat(context.Background(), "tailclip", "readme.txt")
 			if err != nil {
 				statErrs <- err
 				return
@@ -1276,3 +1291,464 @@ func TestDeviceUpdatedAutoUnmount(t *testing.T) {
 		t.Fatal("timed out waiting for PluginAgent shutdown")
 	}
 }
+
+func TestOnlyTailClipShareWritable(t *testing.T) {
+	mock := newMockAndroidFS()
+	// Even if Android advertises a non-tailclip share with mode="rw", the plugin
+	// must treat it as strictly read-only (0555/0444, EROFS on writes).
+	now := time.Now().UnixMilli()
+	mock.shares = append(mock.shares, Share{ID: "downloads", Name: "Downloads", Mode: "rw"})
+	mock.shareByID["downloads"] = Share{ID: "downloads", Name: "Downloads", Mode: "rw"}
+	mock.files["downloads"] = map[string]*mockNode{
+		"":         {isDir: true, mtimeMs: now},
+		"note.txt": {isDir: false, data: []byte("ro-enforced"), mtimeMs: now},
+	}
+
+	srv := httptest.NewServer(mock)
+	defer srv.Close()
+
+	client := NewClient(ClientConfig{
+		BaseURL:       srv.URL,
+		TokenProvider: StaticTokenProvider(testBearerToken),
+	})
+	defer client.CloseIdleConnections()
+
+	vfs := NewVirtualFS(client, mock.shares)
+
+	dirInfo, err := vfs.Stat("/Downloads")
+	if err != nil {
+		t.Fatalf("Stat(/Downloads): %v", err)
+	}
+	if dirInfo.Mode().Perm() != 0o555 {
+		t.Fatalf("expected non-tailclip share dir mode 0555 even when mode=rw, got %o", dirInfo.Mode().Perm())
+	}
+	fileInfo, err := vfs.Stat("/Downloads/note.txt")
+	if err != nil {
+		t.Fatalf("Stat(/Downloads/note.txt): %v", err)
+	}
+	if fileInfo.Mode().Perm() != 0o444 {
+		t.Fatalf("expected non-tailclip file mode 0444 even when mode=rw, got %o", fileInfo.Mode().Perm())
+	}
+
+	mock.resetCalls()
+	if _, err := vfs.Create("/Downloads/new.txt"); !errors.Is(err, syscall.EROFS) {
+		t.Fatalf("Create on non-tailclip rw share: expected EROFS, got %v", err)
+	}
+	if err := vfs.MkdirAll("/Downloads/sub", 0o755); !errors.Is(err, syscall.EROFS) {
+		t.Fatalf("MkdirAll on non-tailclip rw share: expected EROFS, got %v", err)
+	}
+	if err := vfs.Remove("/Downloads/note.txt"); !errors.Is(err, syscall.EROFS) {
+		t.Fatalf("Remove on non-tailclip rw share: expected EROFS, got %v", err)
+	}
+	if err := vfs.Rename("/Downloads/note.txt", "/Downloads/note2.txt"); !errors.Is(err, syscall.EROFS) {
+		t.Fatalf("Rename on non-tailclip rw share: expected EROFS, got %v", err)
+	}
+	if err := vfs.Chmod("/Downloads/note.txt", 0o644); !errors.Is(err, syscall.EROFS) {
+		t.Fatalf("Chmod on non-tailclip rw share: expected EROFS, got %v", err)
+	}
+	if calls := mock.totalCalls.Load(); calls != 0 {
+		t.Fatalf("expected 0 HTTP calls for rejected writes on non-tailclip share, got %d", calls)
+	}
+}
+
+func TestTailClipTrashHidden(t *testing.T) {
+	mock, _, _, vfs := newTestEnv(t)
+	now := time.Now().UnixMilli()
+	mock.mu.Lock()
+	mock.files["tailclip"][".tailclip-trash"] = &mockNode{isDir: true, mtimeMs: now}
+	mock.files["tailclip"][".tailclip-trash/20261217"] = &mockNode{isDir: true, mtimeMs: now}
+	mock.files["tailclip"][".tailclip-trash/20261217/deleted.txt"] = &mockNode{
+		isDir:   false,
+		data:    []byte("trashed"),
+		mtimeMs: now,
+	}
+	mock.mu.Unlock()
+
+	entries, err := vfs.ReadDir("/TailClip")
+	if err != nil {
+		t.Fatalf("ReadDir(/TailClip): %v", err)
+	}
+	for _, e := range entries {
+		if e.Name() == ".tailclip-trash" {
+			t.Fatalf(".tailclip-trash must be hidden from ReadDir(/TailClip)")
+		}
+	}
+
+	mock.resetCalls()
+	trashPaths := []string{
+		"/TailClip/.tailclip-trash",
+		"/TailClip/.tailclip-trash/20261217",
+		"/TailClip/.tailclip-trash/20261217/deleted.txt",
+	}
+	for _, tp := range trashPaths {
+		if _, err := vfs.Stat(tp); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Stat(%s): expected ErrNotExist, got %v", tp, err)
+		}
+		if _, err := vfs.Open(tp); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Open(%s): expected ErrNotExist, got %v", tp, err)
+		}
+		if _, err := vfs.ReadDir(tp); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("ReadDir(%s): expected ErrNotExist, got %v", tp, err)
+		}
+		if _, err := vfs.Create(tp); !errors.Is(err, syscall.EROFS) {
+			t.Fatalf("Create(%s): expected EROFS, got %v", tp, err)
+		}
+		if err := vfs.MkdirAll(tp, 0o755); !errors.Is(err, syscall.EROFS) {
+			t.Fatalf("MkdirAll(%s): expected EROFS, got %v", tp, err)
+		}
+		if err := vfs.Remove(tp); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Remove(%s): expected ErrNotExist, got %v", tp, err)
+		}
+	}
+	if calls := mock.totalCalls.Load(); calls != 0 {
+		t.Fatalf("expected 0 HTTP calls for .tailclip-trash paths, got %d", calls)
+	}
+}
+
+func TestMonthViewGroupingAndMapping(t *testing.T) {
+	mock := newMockAndroidFS()
+	var readCalls atomic.Int64
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fs/read" {
+			readCalls.Add(1)
+		}
+		mock.ServeHTTP(w, r)
+	})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	client := NewClient(ClientConfig{
+		BaseURL:       srv.URL,
+		TokenProvider: StaticTokenProvider(testBearerToken),
+	})
+	defer client.CloseIdleConnections()
+	vfs := NewVirtualFS(client, mock.shares)
+
+	// Populate /DCIM/Small with exactly 200 files (at threshold -> stays flat).
+	tsNov := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC).UnixMilli()
+	tsDec := time.Date(2026, 12, 10, 8, 30, 0, 0, time.UTC).UnixMilli()
+	mock.mu.Lock()
+	mock.files["dcim"]["Small"] = &mockNode{isDir: true, mtimeMs: tsDec}
+	for i := 0; i < monthViewThreshold; i++ {
+		name := fmt.Sprintf("Small/S_%03d.jpg", i)
+		mock.files["dcim"][name] = &mockNode{isDir: false, data: []byte("small"), mtimeMs: tsNov}
+	}
+
+	// Populate /DCIM/Camera with 210 files across 2026-11, 2026-12, and mtime=0 (1970-01),
+	// plus a real subdir "2026-12" (collides with virtual month) and a real subdir "RAW".
+	delete(mock.files["dcim"], "Camera/IMG_001.jpg")
+	mock.files["dcim"]["Camera"] = &mockNode{isDir: true, mtimeMs: tsDec}
+	mock.files["dcim"]["Camera/RAW"] = &mockNode{isDir: true, mtimeMs: tsDec}
+	mock.files["dcim"]["Camera/RAW/shot.dng"] = &mockNode{isDir: false, data: []byte("raw-dng"), mtimeMs: tsDec}
+	mock.files["dcim"]["Camera/2026-12"] = &mockNode{isDir: true, mtimeMs: tsDec}
+	mock.files["dcim"]["Camera/2026-12/real.txt"] = &mockNode{isDir: false, data: []byte("real-subdir-file"), mtimeMs: tsDec}
+
+	for i := 0; i < 100; i++ {
+		name := fmt.Sprintf("Camera/NOV_%03d.jpg", i)
+		mock.files["dcim"][name] = &mockNode{
+			isDir:   false,
+			data:    []byte(fmt.Sprintf("nov-photo-%03d", i)),
+			mtimeMs: tsNov,
+		}
+	}
+	for i := 0; i < 105; i++ {
+		name := fmt.Sprintf("Camera/DEC_%03d.jpg", i)
+		mock.files["dcim"][name] = &mockNode{
+			isDir:   false,
+			data:    []byte(fmt.Sprintf("dec-photo-%03d", i)),
+			mtimeMs: tsDec,
+		}
+	}
+	for i := 0; i < 5; i++ {
+		name := fmt.Sprintf("Camera/ZERO_%03d.jpg", i)
+		mock.files["dcim"][name] = &mockNode{
+			isDir:   false,
+			data:    []byte(fmt.Sprintf("zero-photo-%03d", i)),
+			mtimeMs: 0,
+		}
+	}
+
+	// Also populate /TailClip with 250 files: month view must NEVER apply to tailclip.
+	for i := 0; i < 250; i++ {
+		name := fmt.Sprintf("clip_%03d.txt", i)
+		mock.files["tailclip"][name] = &mockNode{isDir: false, data: []byte("clip"), mtimeMs: tsDec}
+	}
+	mock.mu.Unlock()
+
+	// 1. <=200 files stays flat.
+	smallEntries, err := vfs.ReadDir("/DCIM/Small")
+	if err != nil {
+		t.Fatalf("ReadDir(/DCIM/Small): %v", err)
+	}
+	if len(smallEntries) != monthViewThreshold {
+		t.Fatalf("expected %d flat entries in /DCIM/Small, got %d", monthViewThreshold, len(smallEntries))
+	}
+
+	// 2. >200 files in RO /DCIM/Camera shows virtual month folders + real subdirs, reading 0 file bytes.
+	camEntries, err := vfs.ReadDir("/DCIM/Camera")
+	if err != nil {
+		t.Fatalf("ReadDir(/DCIM/Camera): %v", err)
+	}
+	if readCalls.Load() != 0 {
+		t.Fatalf("ReadDir must not read any file bytes, got %d /fs/read calls", readCalls.Load())
+	}
+	gotNames := make([]string, len(camEntries))
+	for i, e := range camEntries {
+		gotNames[i] = e.Name()
+		if !e.IsDir() || e.Mode().Perm() != 0o555 {
+			t.Fatalf("expected 0555 dir in /DCIM/Camera, got %s dir=%v mode=%o", e.Name(), e.IsDir(), e.Mode().Perm())
+		}
+	}
+	wantNames := []string{"1970-01", "2026-11", "2026-12", "2026-12 (files)", "RAW"}
+	if strings.Join(gotNames, ",") != strings.Join(wantNames, ",") {
+		t.Fatalf("unexpected /DCIM/Camera entries: got %v, want %v", gotNames, wantNames)
+	}
+
+	// 3. Real colliding subdir /DCIM/Camera/2026-12 still serves its real contents.
+	realSub, err := vfs.ReadDir("/DCIM/Camera/2026-12")
+	if err != nil || len(realSub) != 1 || realSub[0].Name() != "real.txt" {
+		t.Fatalf("ReadDir real subdir /DCIM/Camera/2026-12: entries=%+v err=%v", realSub, err)
+	}
+	rf, err := vfs.Open("/DCIM/Camera/2026-12/real.txt")
+	if err != nil {
+		t.Fatalf("Open real subdir file: %v", err)
+	}
+	rb, _ := io.ReadAll(rf)
+	_ = rf.Close()
+	if string(rb) != "real-subdir-file" {
+		t.Fatalf("unexpected real subdir content: %q", string(rb))
+	}
+
+	// 4. Virtual month folder listings and Stat/Open/Read path mapping.
+	novEntries, err := vfs.ReadDir("/DCIM/Camera/2026-11")
+	if err != nil || len(novEntries) != 100 {
+		t.Fatalf("ReadDir(/DCIM/Camera/2026-11): len=%d err=%v", len(novEntries), err)
+	}
+	decVirtEntries, err := vfs.ReadDir("/DCIM/Camera/2026-12 (files)")
+	if err != nil || len(decVirtEntries) != 105 {
+		t.Fatalf("ReadDir(/DCIM/Camera/2026-12 (files)): len=%d err=%v", len(decVirtEntries), err)
+	}
+	zeroEntries, err := vfs.ReadDir("/DCIM/Camera/1970-01")
+	if err != nil || len(zeroEntries) != 5 {
+		t.Fatalf("ReadDir(/DCIM/Camera/1970-01): len=%d err=%v", len(zeroEntries), err)
+	}
+
+	// Stat on virtual month dir and virtual file path.
+	dirInfo, err := vfs.Stat("/DCIM/Camera/2026-11")
+	if err != nil || !dirInfo.IsDir() || dirInfo.Mode().Perm() != 0o555 {
+		t.Fatalf("Stat virtual month dir: info=%+v err=%v", dirInfo, err)
+	}
+	fInfo, err := vfs.Stat("/DCIM/Camera/2026-11/NOV_042.jpg")
+	if err != nil || fInfo.IsDir() || fInfo.Mode().Perm() != 0o444 || fInfo.Size() != int64(len("nov-photo-042")) {
+		t.Fatalf("Stat virtual month file: info=%+v err=%v", fInfo, err)
+	}
+
+	// Open + Read through virtual month path maps back to Camera/NOV_042.jpg and Camera/DEC_007.jpg.
+	for _, tc := range []struct {
+		vpath string
+		want  string
+	}{
+		{"/DCIM/Camera/2026-11/NOV_042.jpg", "nov-photo-042"},
+		{"/DCIM/Camera/2026-12 (files)/DEC_007.jpg", "dec-photo-007"},
+		{"/DCIM/Camera/1970-01/ZERO_002.jpg", "zero-photo-002"},
+	} {
+		f, err := vfs.Open(tc.vpath)
+		if err != nil {
+			t.Fatalf("Open(%s): %v", tc.vpath, err)
+		}
+		got, err := io.ReadAll(f)
+		_ = f.Close()
+		if err != nil || string(got) != tc.want {
+			t.Fatalf("Read(%s): got=%q want=%q err=%v", tc.vpath, string(got), tc.want, err)
+		}
+	}
+
+	// Wrong month or nonexistent file returns ErrNotExist.
+	if _, err := vfs.Stat("/DCIM/Camera/2026-11/DEC_007.jpg"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected ErrNotExist for file in wrong month, got %v", err)
+	}
+	if _, err := vfs.Open("/DCIM/Camera/2026-11/missing.jpg"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected ErrNotExist for missing file in month, got %v", err)
+	}
+
+	// 5. Write/Rename/Remove/MkdirAll inside virtual month folder all return EROFS.
+	if _, err := vfs.Create("/DCIM/Camera/2026-11/new.jpg"); !errors.Is(err, syscall.EROFS) {
+		t.Fatalf("Create in month folder: expected EROFS, got %v", err)
+	}
+	if err := vfs.Rename("/DCIM/Camera/2026-11/NOV_042.jpg", "/DCIM/Camera/2026-11/x.jpg"); !errors.Is(err, syscall.EROFS) {
+		t.Fatalf("Rename in month folder: expected EROFS, got %v", err)
+	}
+	if err := vfs.Remove("/DCIM/Camera/2026-11/NOV_042.jpg"); !errors.Is(err, syscall.EROFS) {
+		t.Fatalf("Remove in month folder: expected EROFS, got %v", err)
+	}
+	if err := vfs.MkdirAll("/DCIM/Camera/2026-11/sub", 0o755); !errors.Is(err, syscall.EROFS) {
+		t.Fatalf("MkdirAll in month folder: expected EROFS, got %v", err)
+	}
+
+	// 6. TailClip share never uses month view (neither rw nor ro).
+	tcEntries, err := vfs.ReadDir("/TailClip")
+	if err != nil {
+		t.Fatalf("ReadDir(/TailClip): %v", err)
+	}
+	if len(tcEntries) < 250 {
+		t.Fatalf("expected flat listing (>=250 entries) in /TailClip, got %d", len(tcEntries))
+	}
+	vfs.UpdateShares([]Share{
+		{ID: "dcim", Name: "DCIM", Mode: "ro"},
+		{ID: "tailclip", Name: "TailClip", Mode: "ro"},
+	})
+	tcROEntries, err := vfs.ReadDir("/TailClip")
+	if err != nil {
+		t.Fatalf("ReadDir(/TailClip) in ro mode: %v", err)
+	}
+	if len(tcROEntries) < 250 {
+		t.Fatalf("expected flat listing in /TailClip even in ro mode, got %d", len(tcROEntries))
+	}
+}
+
+func TestConcurrentReadCapHolds(t *testing.T) {
+	mock := newMockAndroidFS()
+	const numFiles = 20
+	for i := 0; i < numFiles; i++ {
+		payload := bytes.Repeat([]byte{byte('a' + (i % 26))}, 4096)
+		mock.setFile("dcim", fmt.Sprintf("Camera/F_%02d.bin", i), payload)
+	}
+
+	var curReads atomic.Int64
+	var peakReads atomic.Int64
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fs/read" {
+			n := curReads.Add(1)
+			for {
+				p := peakReads.Load()
+				if n <= p || peakReads.CompareAndSwap(p, n) {
+					break
+				}
+			}
+			time.Sleep(35 * time.Millisecond)
+			curReads.Add(-1)
+		}
+		mock.ServeHTTP(w, r)
+	})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	client := NewClient(ClientConfig{
+		BaseURL:       srv.URL,
+		TokenProvider: StaticTokenProvider(testBearerToken),
+	})
+	defer client.CloseIdleConnections()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, numFiles)
+	start := make(chan struct{})
+	for i := 0; i < numFiles; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			buf := make([]byte, 4096)
+			n, err := client.ReadAt(context.Background(), "dcim", fmt.Sprintf("Camera/F_%02d.bin", idx), buf, 0, 4096)
+			if err != nil || n != 4096 {
+				errs <- fmt.Errorf("file %d: n=%d err=%v", idx, n, err)
+				return
+			}
+			wantByte := byte('a' + (idx % 26))
+			if buf[0] != wantByte || buf[4095] != wantByte {
+				errs <- fmt.Errorf("file %d: unexpected byte %q", idx, buf[0])
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+
+	if peak := peakReads.Load(); peak > DefaultMaxConcurrentReads {
+		t.Fatalf("server observed %d concurrent /fs/read requests, exceeding cap %d", peak, DefaultMaxConcurrentReads)
+	}
+	if peak := client.MaxInFlightReads.Load(); peak > DefaultMaxConcurrentReads {
+		t.Fatalf("client MaxInFlightReads=%d exceeds cap %d", peak, DefaultMaxConcurrentReads)
+	}
+	if peak := peakReads.Load(); peak < 2 {
+		t.Fatalf("expected concurrent reads to overlap (peak=%d)", peak)
+	}
+}
+
+func TestStatNotBlockedBySaturatedReads(t *testing.T) {
+	mock := newMockAndroidFS()
+	const numBlocked = DefaultMaxConcurrentReads + 4
+	for i := 0; i < numBlocked; i++ {
+		mock.setFile("dcim", fmt.Sprintf("Camera/SLOW_%02d.bin", i), bytes.Repeat([]byte("z"), 4096))
+	}
+
+	readStarted := make(chan struct{}, numBlocked)
+	releaseReads := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fs/read" {
+			readStarted <- struct{}{}
+			<-releaseReads
+		}
+		mock.ServeHTTP(w, r)
+	})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	client := NewClient(ClientConfig{
+		BaseURL:       srv.URL,
+		TokenProvider: StaticTokenProvider(testBearerToken),
+	})
+	defer client.CloseIdleConnections()
+
+	// Saturate all 4 read slots plus 4 queued waiters.
+	var wg sync.WaitGroup
+	for i := 0; i < numBlocked; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			buf := make([]byte, 1024)
+			_, _ = client.ReadAt(context.Background(), "dcim", fmt.Sprintf("Camera/SLOW_%02d.bin", idx), buf, 0, 4096)
+		}(i)
+	}
+
+	// Wait until all DefaultMaxConcurrentReads slots are actively blocked in /fs/read.
+	for i := 0; i < DefaultMaxConcurrentReads; i++ {
+		select {
+		case <-readStarted:
+		case <-time.After(3 * time.Second):
+			close(releaseReads)
+			t.Fatalf("timed out waiting for read slot %d to saturate", i)
+		}
+	}
+
+	// While reads are completely saturated, Stat and List on the fast lane must succeed promptly.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	entry, err := client.Stat(ctx, "dcim", "Camera/IMG_001.jpg")
+	if err != nil {
+		close(releaseReads)
+		t.Fatalf("Stat blocked or failed while reads saturated: %v", err)
+	}
+	if entry.Name != "IMG_001.jpg" {
+		close(releaseReads)
+		t.Fatalf("unexpected Stat entry: %+v", entry)
+	}
+
+	entries, err := client.List(ctx, "dcim", "Camera")
+	if err != nil {
+		close(releaseReads)
+		t.Fatalf("List blocked or failed while reads saturated: %v", err)
+	}
+	if len(entries) < numBlocked {
+		close(releaseReads)
+		t.Fatalf("unexpected List count: %d", len(entries))
+	}
+
+	// Unblock all reads and ensure clean completion.
+	close(releaseReads)
+	wg.Wait()
+}
+

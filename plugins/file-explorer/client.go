@@ -28,6 +28,13 @@ const (
 	DefaultMetaCacheMaxEntries = 50_000
 	DefaultBlockSize           = 512 * 1024 // 512 KB
 	DefaultBlockCacheMaxBlocks = 128        // 64 MB max RAM per device
+
+	// DefaultSmallBlockSize is the size fetched for a first or random read.
+	// Sequential reads ramp up to the full DefaultBlockSize.
+	DefaultSmallBlockSize = 64 * 1024
+	// DefaultMaxConcurrentReads caps simultaneous /fs/read HTTP requests so
+	// list/stat on the fast lane are never starved by bulk reads.
+	DefaultMaxConcurrentReads = 4
 )
 
 // Share represents an advertised Android FileExplorerServer share root.
@@ -38,9 +45,15 @@ type Share struct {
 }
 
 // IsReadWrite reports whether the share permits mutating operations.
+//
+// Only the share whose id is TailClipShareID ("tailclip") is ever writable;
+// every other share is read-only regardless of the advertised mode.
 func (s Share) IsReadWrite() bool {
-	return strings.EqualFold(s.Mode, "rw")
+	return s.ID == TailClipShareID && strings.EqualFold(s.Mode, "rw")
 }
+
+// TailClipShareID is the only share id that accepts writes/deletes.
+const TailClipShareID = "tailclip"
 
 // Entry represents a file or directory entry returned by /fs/list or /fs/stat.
 type Entry struct {
@@ -122,7 +135,17 @@ type Client struct {
 	metaTimeout   time.Duration
 	ioTimeout     time.Duration
 	blockSize     int
-	httpClient    *http.Client
+	httpClient    *http.Client // bulk lane: /fs/read, /fs/write
+	metaClient    *http.Client // fast lane: list/stat/mkdir/delete/rename/shares
+
+	smallBlockSize int
+	readSem        chan struct{}
+	inFlightReads  atomic.Int64
+	// MaxInFlightReads records the peak number of concurrent /fs/read requests.
+	MaxInFlightReads atomic.Int64
+
+	seqMu  sync.Mutex
+	seqEnd map[string]int64 // last read end offset per file, for ramp detection
 
 	listCache  *ttlLRU[string, []Entry]
 	statCache  *ttlLRU[string, Entry]
@@ -165,8 +188,9 @@ func NewClient(cfg ClientConfig) *Client {
 	}
 
 	httpClient := cfg.HTTPClient
-	if httpClient == nil {
-		transport := &http.Transport{
+	metaClient := cfg.HTTPClient
+	newTransport := func() *http.Transport {
+		return &http.Transport{
 			Proxy: nil, // Direct over Tailscale/loopback
 			DialContext: (&net.Dialer{
 				Timeout:   3 * time.Second,
@@ -179,21 +203,31 @@ func NewClient(cfg ClientConfig) *Client {
 			ResponseHeaderTimeout: ioTimeout,
 			ExpectContinueTimeout: 1 * time.Second,
 		}
-		httpClient = &http.Client{
-			Transport: transport,
-		}
+	}
+	if httpClient == nil {
+		// Separate transports so metadata requests never queue behind reads.
+		httpClient = &http.Client{Transport: newTransport()}
+		metaClient = &http.Client{Transport: newTransport()}
+	}
+	smallBlock := DefaultSmallBlockSize
+	if smallBlock > blockSize {
+		smallBlock = blockSize
 	}
 
 	return &Client{
-		baseURL:       strings.TrimRight(cfg.BaseURL, "/"),
-		tokenProvider: cfg.TokenProvider,
-		metaTimeout:   metaTimeout,
-		ioTimeout:     ioTimeout,
-		blockSize:     blockSize,
-		httpClient:    httpClient,
-		listCache:     newTTLLRU[string, []Entry](metaMax, metaTTL),
-		statCache:     newTTLLRU[string, Entry](metaMax, metaTTL),
-		blockCache:    newBlockLRU(blockMax),
+		baseURL:        strings.TrimRight(cfg.BaseURL, "/"),
+		tokenProvider:  cfg.TokenProvider,
+		metaTimeout:    metaTimeout,
+		ioTimeout:      ioTimeout,
+		blockSize:      blockSize,
+		httpClient:     httpClient,
+		metaClient:     metaClient,
+		smallBlockSize: smallBlock,
+		readSem:        make(chan struct{}, DefaultMaxConcurrentReads),
+		seqEnd:         make(map[string]int64),
+		listCache:      newTTLLRU[string, []Entry](metaMax, metaTTL),
+		statCache:      newTTLLRU[string, Entry](metaMax, metaTTL),
+		blockCache:     newBlockLRU(blockMax),
 	}
 }
 
@@ -202,6 +236,9 @@ func (c *Client) CloseIdleConnections() {
 	if c.httpClient != nil {
 		c.httpClient.CloseIdleConnections()
 	}
+	if c.metaClient != nil {
+		c.metaClient.CloseIdleConnections()
+	}
 }
 
 // ClearCaches drops all cached metadata and blocks.
@@ -209,6 +246,9 @@ func (c *Client) ClearCaches() {
 	c.listCache.clear()
 	c.statCache.clear()
 	c.blockCache.clear()
+	c.seqMu.Lock()
+	c.seqEnd = make(map[string]int64)
+	c.seqMu.Unlock()
 }
 
 func normalizeRelPath(p string) string {
@@ -276,7 +316,11 @@ func (c *Client) doRequest(ctx context.Context, timeout time.Duration, method, e
 		req.Header.Set(k, v)
 	}
 
-	resp, err := c.httpClient.Do(req)
+	hc := c.metaClient
+	if endpoint == "/fs/read" || endpoint == "/fs/write" {
+		hc = c.httpClient
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -458,23 +502,42 @@ func (c *Client) ReadAt(ctx context.Context, shareID, relPath string, p []byte, 
 
 	totalRead := 0
 	bs := int64(c.blockSize)
+	sbs := int64(c.smallBlockSize)
+	seq := c.noteSequential(shareID, relPath, off)
+	defer func() { c.recordReadEnd(shareID, relPath, off+int64(totalRead)) }()
 
 	for totalRead < want {
 		curOff := off + int64(totalRead)
-		blockIdx := curOff / bs
-		inBlockOff := int(curOff % bs)
 
-		blockData, err := c.getBlock(ctx, shareID, relPath, blockIdx, fileSize)
+		var (
+			blockData []byte
+			base      int64
+			nominal   int
+			err       error
+		)
+		fullKey := blockKey{share: shareID, path: relPath, idx: curOff / bs}
+		smallKey := blockKey{share: shareID, path: relPath, idx: curOff / sbs, small: true}
+		if d, ok := c.blockCache.get(fullKey); ok {
+			c.BlockCacheHits.Add(1)
+			blockData, base, nominal = d, fullKey.idx*bs, c.blockSize
+		} else if d, ok := c.blockCache.get(smallKey); ok {
+			c.BlockCacheHits.Add(1)
+			blockData, base, nominal = d, smallKey.idx*sbs, c.smallBlockSize
+		} else if seq || totalRead > 0 {
+			blockData, err = c.getBlock(ctx, fullKey, fileSize)
+			base, nominal = fullKey.idx*bs, c.blockSize
+		} else {
+			blockData, err = c.getBlock(ctx, smallKey, fileSize)
+			base, nominal = smallKey.idx*sbs, c.smallBlockSize
+		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				if totalRead > 0 {
-					return totalRead, io.EOF
-				}
-				return 0, io.EOF
+				return totalRead, io.EOF
 			}
 			return totalRead, err
 		}
 
+		inBlockOff := int(curOff - base)
 		if inBlockOff >= len(blockData) {
 			return totalRead, io.EOF
 		}
@@ -483,7 +546,7 @@ func (c *Client) ReadAt(ctx context.Context, shareID, relPath string, p []byte, 
 		totalRead += n
 
 		// If the server returned a short block, we've reached the end of the file.
-		if len(blockData) < c.blockSize && inBlockOff+n >= len(blockData) {
+		if len(blockData) < nominal && inBlockOff+n >= len(blockData) {
 			if totalRead < len(p) {
 				return totalRead, io.EOF
 			}
@@ -497,8 +560,42 @@ func (c *Client) ReadAt(ctx context.Context, shareID, relPath string, p []byte, 
 	return totalRead, nil
 }
 
-func (c *Client) getBlock(ctx context.Context, shareID, relPath string, blockIdx int64, fileSize int64) ([]byte, error) {
-	bk := blockKey{share: shareID, path: relPath, idx: blockIdx}
+// noteSequential reports whether a read at off continues directly from the
+// previous read of the same file (and is not the first read).
+func (c *Client) noteSequential(shareID, relPath string, off int64) bool {
+	c.seqMu.Lock()
+	defer c.seqMu.Unlock()
+	end, ok := c.seqEnd[metaKey(shareID, relPath)]
+	return ok && end > 0 && end == off
+}
+
+func (c *Client) recordReadEnd(shareID, relPath string, end int64) {
+	c.seqMu.Lock()
+	defer c.seqMu.Unlock()
+	if len(c.seqEnd) > 4096 {
+		c.seqEnd = make(map[string]int64)
+	}
+	c.seqEnd[metaKey(shareID, relPath)] = end
+}
+
+// acquireRead takes a slot in the read semaphore (max DefaultMaxConcurrentReads).
+func (c *Client) acquireRead() func() {
+	c.readSem <- struct{}{}
+	n := c.inFlightReads.Add(1)
+	for {
+		peak := c.MaxInFlightReads.Load()
+		if n <= peak || c.MaxInFlightReads.CompareAndSwap(peak, n) {
+			break
+		}
+	}
+	return func() {
+		c.inFlightReads.Add(-1)
+		<-c.readSem
+	}
+}
+
+func (c *Client) getBlock(ctx context.Context, bk blockKey, fileSize int64) ([]byte, error) {
+	shareID, relPath, blockIdx := bk.share, bk.path, bk.idx
 	if data, ok := c.blockCache.get(bk); ok {
 		c.BlockCacheHits.Add(1)
 		return data, nil
@@ -512,6 +609,9 @@ func (c *Client) getBlock(ctx context.Context, shareID, relPath string, blockIdx
 		c.BlockCacheMisses.Add(1)
 
 		bs := int64(c.blockSize)
+		if bk.small {
+			bs = int64(c.smallBlockSize)
+		}
 		start := blockIdx * bs
 		end := start + bs - 1
 		if fileSize > 0 && end >= fileSize {
@@ -527,6 +627,9 @@ func (c *Client) getBlock(ctx context.Context, shareID, relPath string, blockIdx
 		headers := map[string]string{
 			"Range": fmt.Sprintf("bytes=%d-%d", start, end),
 		}
+
+		release := c.acquireRead()
+		defer release()
 
 		resp, err := c.doRequest(context.WithoutCancel(ctx), c.ioTimeout, http.MethodGet, "/fs/read", q, nil, -1, headers)
 		if err != nil {
@@ -666,10 +769,14 @@ func (c *Client) Rename(ctx context.Context, shareID, fromRel, toRel string) err
 
 func (c *Client) invalidatePath(shareID, relPath string) {
 	relPath = normalizeRelPath(relPath)
-	c.statCache.delete(metaKey(shareID, relPath))
-	c.listCache.delete(metaKey(shareID, relPath))
+	key := metaKey(shareID, relPath)
+	c.statCache.delete(key)
+	c.listCache.delete(key)
 	c.listCache.delete(metaKey(shareID, parentRelPath(relPath)))
 	c.blockCache.deletePrefix(shareID, relPath)
+	c.seqMu.Lock()
+	delete(c.seqEnd, key)
+	c.seqMu.Unlock()
 }
 
 // --- Lightweight TTL LRU Cache ---
@@ -765,6 +872,7 @@ type blockKey struct {
 	share string
 	path  string
 	idx   int64
+	small bool // true: idx is in units of the small (64 KB) block size
 }
 
 type blockLRUEntry struct {

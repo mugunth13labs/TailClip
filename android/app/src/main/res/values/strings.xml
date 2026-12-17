@@ -92,8 +92,16 @@
     <string name="fs_mode_off">Off</string>
     <string name="fs_mode_ro">Read-Only</string>
     <string name="fs_mode_rw">Read-Write</string>
+    <string name="fs_grant_tailclip_folder">Grant TailClip folder access</string>
+    <string name="fs_tailclip_grant_hint">Opens Download/TailClip — tap \"Use this folder\" once for full read-write access.</string>
+    <string name="fs_empty_trash">Empty Trash</string>
+    <string name="fs_empty_trash_confirm_title">Empty TailClip Trash?</string>
+    <string name="fs_empty_trash_confirm_body">This permanently deletes all items in Download/TailClip/.tailclip-trash. This cannot be undone.</string>
+    <string name="fs_empty_trash_done_toast">Emptied %1$d item(s) from TailClip Trash</string>
+    <string name="fs_empty_trash_already_empty_toast">TailClip Trash is already empty</string>
+    <string name="fs_empty_trash_error_toast">Could not empty TailClip Trash</string>
     <string name="fs_add_custom_folder">+ Add Custom Folder</string>
-    <string name="fs_custom_folder_hint">Other folders (like a Downloads subfolder) can be added via + Add Custom Folder.</string>
+    <string name="fs_custom_folder_hint">DCIM, Documents, and custom folders are strictly read-only. Only TailClip is writable, with soft delete to Trash.</string>
     <string name="fs_remove_folder">Remove</string>
     <string name="fs_folder_granted_toast">Shared %1$s (%2$s)</string>
     <string name="fs_folder_removed_toast">Removed %1$s</string>

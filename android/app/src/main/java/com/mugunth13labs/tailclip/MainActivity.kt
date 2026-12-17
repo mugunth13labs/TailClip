@@ -17,6 +17,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.Settings
@@ -48,11 +49,15 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.mugunth13labs.tailclip.databinding.ActivityMainBinding
 import com.mugunth13labs.tailclip.databinding.LayoutQuickSetupSheetBinding
 import com.mugunth13labs.tailclip.fs.PresetShareSpec
+import com.mugunth13labs.tailclip.fs.SafTailclipWritableBackend
 import com.mugunth13labs.tailclip.fs.ShareConfigStore
 import com.mugunth13labs.tailclip.fs.ShareEntry
 import com.mugunth13labs.tailclip.fs.ShareMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -95,13 +100,15 @@ class MainActivity : AppCompatActivity() {
             return@registerForActivityResult
         }
 
-        val grantedFlags = (result.data?.flags ?: 0) and
-            (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        val persistFlags = if (grantedFlags != 0) {
-            grantedFlags
-        } else {
+        // Only the built-in tailclip share may ever receive write URI permission.
+        val isTailclip = pending.preset?.id == ShareConfigStore.TAILCLIP_ID
+        val allowedGrantMask = if (isTailclip) {
             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        } else {
+            Intent.FLAG_GRANT_READ_URI_PERMISSION
         }
+        val grantedFlags = (result.data?.flags ?: 0) and allowedGrantMask
+        val persistFlags = if (grantedFlags != 0) grantedFlags else allowedGrantMask
         runCatching {
             contentResolver.takePersistableUriPermission(treeUri, persistFlags)
         }
@@ -111,17 +118,18 @@ class MainActivity : AppCompatActivity() {
                 id = pending.preset.id,
                 name = pending.preset.name,
                 treeUri = treeUri.toString(),
-                mode = pending.targetMode,
+                mode = ShareConfigStore.coerceMode(pending.preset.id, pending.targetMode),
                 isPreset = true,
                 enabled = true
             )
         } else {
             val folderName = extractFolderDisplayName(treeUri)
+            val customId = ShareConfigStore.generateCustomShareId()
             ShareEntry(
-                id = ShareConfigStore.generateCustomShareId(),
+                id = customId,
                 name = folderName,
                 treeUri = treeUri.toString(),
-                mode = pending.targetMode,
+                mode = ShareMode.RO,
                 isPreset = false,
                 enabled = true
             )
@@ -394,7 +402,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.addCustomFolderButton.setOnClickListener {
-            launchDocumentTreePicker(preset = null, targetMode = ShareMode.RW)
+            launchDocumentTreePicker(preset = null, targetMode = ShareMode.RO)
         }
 
         binding.activityMoreChip.setOnClickListener {
@@ -597,17 +605,32 @@ class MainActivity : AppCompatActivity() {
             if (rowCount > 0) {
                 container.addView(createInsetDivider(dividerColor))
             }
+            val isTailclip = preset.id == ShareConfigStore.TAILCLIP_ID
             val existing = sharesById[preset.id]
-            val activeMode = if (existing?.isActive == true) existing.mode else null
+            val hasGrant = existing != null && existing.treeUri.isNotBlank() &&
+                hasPersistedUriPermission(Uri.parse(existing.treeUri), requireWrite = false)
+            val activeMode = if (existing?.isActive == true && hasGrant) {
+                ShareConfigStore.coerceMode(preset.id, existing.mode)
+            } else {
+                null
+            }
+            val grantedTailclip = if (isTailclip && hasGrant) existing else null
             container.addView(
                 buildShareRow(
                     title = preset.name,
                     activeMode = activeMode,
-                    isCustom = false,
+                    allowReadWrite = isTailclip,
+                    needsGrantPrompt = isTailclip && !hasGrant,
+                    onGrantClick = if (isTailclip && !hasGrant) {
+                        { launchDocumentTreePicker(preset = preset, targetMode = ShareMode.RW) }
+                    } else null,
+                    actionChipLabel = if (grantedTailclip != null) getString(R.string.fs_empty_trash) else null,
+                    onActionChipClick = grantedTailclip?.let { share ->
+                        { confirmEmptyTrash(share) }
+                    },
                     onSelectMode = { targetMode ->
                         handlePresetModeSelection(preset, existing, targetMode)
-                    },
-                    onRemove = null
+                    }
                 )
             )
             rowCount++
@@ -618,17 +641,18 @@ class MainActivity : AppCompatActivity() {
             if (rowCount > 0) {
                 container.addView(createInsetDivider(dividerColor))
             }
-            val activeMode = if (custom.isActive) custom.mode else null
+            val activeMode = if (custom.isActive) ShareMode.RO else null
             container.addView(
                 buildShareRow(
                     title = custom.name,
                     activeMode = activeMode,
-                    isCustom = true,
+                    allowReadWrite = false,
+                    needsGrantPrompt = false,
+                    onGrantClick = null,
+                    actionChipLabel = getString(R.string.fs_remove_folder),
+                    onActionChipClick = { removeCustomShare(custom) },
                     onSelectMode = { targetMode ->
                         handleCustomModeSelection(custom, targetMode)
-                    },
-                    onRemove = {
-                        removeCustomShare(custom)
                     }
                 )
             )
@@ -639,12 +663,16 @@ class MainActivity : AppCompatActivity() {
     private fun buildShareRow(
         title: String,
         activeMode: ShareMode?,
-        isCustom: Boolean,
-        onSelectMode: (ShareMode?) -> Unit,
-        onRemove: (() -> Unit)?
+        allowReadWrite: Boolean,
+        needsGrantPrompt: Boolean,
+        onGrantClick: (() -> Unit)?,
+        actionChipLabel: String?,
+        onActionChipClick: (() -> Unit)?,
+        onSelectMode: (ShareMode?) -> Unit
     ): View {
         val primaryText = ContextCompat.getColor(this, R.color.text_primary)
         val secondaryText = ContextCompat.getColor(this, R.color.text_secondary)
+        val tertiaryText = ContextCompat.getColor(this, R.color.text_tertiary)
         val selectedText = ContextCompat.getColor(this, R.color.btn_primary_text)
         val dangerText = ContextCompat.getColor(this, R.color.dot_red)
 
@@ -681,9 +709,9 @@ class MainActivity : AppCompatActivity() {
         }
         topLine.addView(titleView)
 
-        if (isCustom && onRemove != null) {
-            val removeChip = TextView(this).apply {
-                text = getString(R.string.fs_remove_folder)
+        if (actionChipLabel != null && onActionChipClick != null) {
+            val actionChip = TextView(this).apply {
+                text = actionChipLabel
                 setTextColor(dangerText)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 setTypeface(null, Typeface.BOLD)
@@ -691,10 +719,49 @@ class MainActivity : AppCompatActivity() {
                 isClickable = true
                 isFocusable = true
                 setPadding(dpToPx(10f), dpToPx(4f), dpToPx(10f), dpToPx(4f))
-                setOnClickListener { onRemove() }
+                setOnClickListener { onActionChipClick() }
             }
-            OneUiMotion.attachSpringPress(removeChip)
-            topLine.addView(removeChip)
+            OneUiMotion.attachSpringPress(actionChip)
+            topLine.addView(actionChip)
+        }
+
+        row.addView(topLine)
+
+        if (needsGrantPrompt && onGrantClick != null) {
+            val grantButton = TextView(this).apply {
+                text = getString(R.string.fs_grant_tailclip_folder)
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(selectedText)
+                setBackgroundResource(R.drawable.bg_pill_primary)
+                isClickable = true
+                isFocusable = true
+                setPadding(dpToPx(14f), dpToPx(10f), dpToPx(14f), dpToPx(10f))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dpToPx(8f)
+                }
+                setOnClickListener { onGrantClick() }
+            }
+            OneUiMotion.attachSpringPress(grantButton)
+            row.addView(grantButton)
+
+            val hintView = TextView(this).apply {
+                text = getString(R.string.fs_tailclip_grant_hint)
+                setTextColor(tertiaryText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dpToPx(6f)
+                }
+            }
+            row.addView(hintView)
+            return row
         }
 
         val segmentContainer = LinearLayout(this).apply {
@@ -709,11 +776,19 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpToPx(3f), dpToPx(3f), dpToPx(3f), dpToPx(3f))
         }
 
-        val modes: List<Pair<ShareMode?, String>> = listOf(
-            null to getString(R.string.fs_mode_off),
-            ShareMode.RO to getString(R.string.fs_mode_ro),
-            ShareMode.RW to getString(R.string.fs_mode_rw)
-        )
+        // Only TailClip offers Read-Write; all other shares offer Off | Read-Only only.
+        val modes: List<Pair<ShareMode?, String>> = if (allowReadWrite) {
+            listOf(
+                null to getString(R.string.fs_mode_off),
+                ShareMode.RO to getString(R.string.fs_mode_ro),
+                ShareMode.RW to getString(R.string.fs_mode_rw)
+            )
+        } else {
+            listOf(
+                null to getString(R.string.fs_mode_off),
+                ShareMode.RO to getString(R.string.fs_mode_ro)
+            )
+        }
         for ((mode, label) in modes) {
             val selected = activeMode == mode
             val pill = TextView(this).apply {
@@ -744,9 +819,42 @@ class MainActivity : AppCompatActivity() {
             segmentContainer.addView(pill)
         }
 
-        row.addView(topLine)
         row.addView(segmentContainer)
         return row
+    }
+
+    private fun confirmEmptyTrash(tailclipShare: ShareEntry) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.fs_empty_trash_confirm_title)
+            .setMessage(R.string.fs_empty_trash_confirm_body)
+            .setPositiveButton(R.string.fs_empty_trash) { _, _ ->
+                lifecycleScope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            SafTailclipWritableBackend(this@MainActivity) { listOf(tailclipShare) }
+                                .emptyTrash(ShareConfigStore.TAILCLIP_ID)
+                        }
+                    }
+                    result.onSuccess { count ->
+                        DebugEventLog.log("FS", "Emptied TailClip trash ($count item(s))")
+                        val msg = if (count > 0) {
+                            getString(R.string.fs_empty_trash_done_toast, count)
+                        } else {
+                            getString(R.string.fs_empty_trash_already_empty_toast)
+                        }
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        DebugEventLog.log("FS", "Empty trash failed: ${err.message}")
+                        Toast.makeText(
+                            this@MainActivity,
+                            getString(R.string.fs_empty_trash_error_toast),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun createInsetDivider(color: Int): View {
@@ -764,7 +872,8 @@ class MainActivity : AppCompatActivity() {
         existing: ShareEntry?,
         targetMode: ShareMode?
     ) {
-        if (targetMode == null) {
+        val safeMode = targetMode?.let { ShareConfigStore.coerceMode(preset.id, it) }
+        if (safeMode == null) {
             lifecycleScope.launch {
                 shareConfigStore.setShareEnabled(preset.id, enabled = false)
                 DebugEventLog.log("FS", "Disabled ${preset.name}")
@@ -773,15 +882,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         val uriStr = existing?.treeUri.orEmpty()
+        val requireWrite = preset.id == ShareConfigStore.TAILCLIP_ID && safeMode == ShareMode.RW
         val hasPerm = uriStr.isNotBlank() &&
-            hasPersistedUriPermission(Uri.parse(uriStr), requireWrite = targetMode == ShareMode.RW)
+            hasPersistedUriPermission(Uri.parse(uriStr), requireWrite = requireWrite)
         if (hasPerm) {
             lifecycleScope.launch {
-                shareConfigStore.setShareMode(preset.id, targetMode, enabled = true)
-                DebugEventLog.log("FS", "Updated ${preset.name} to ${targetMode.wireValue}")
+                shareConfigStore.setShareMode(preset.id, safeMode, enabled = true)
+                DebugEventLog.log("FS", "Updated ${preset.name} to ${safeMode.wireValue}")
             }
         } else {
-            launchDocumentTreePicker(preset = preset, targetMode = targetMode)
+            launchDocumentTreePicker(preset = preset, targetMode = safeMode)
         }
     }
 
@@ -791,8 +901,9 @@ class MainActivity : AppCompatActivity() {
                 shareConfigStore.setShareEnabled(share.id, enabled = false)
                 DebugEventLog.log("FS", "Disabled ${share.name}")
             } else {
-                shareConfigStore.setShareMode(share.id, targetMode, enabled = true)
-                DebugEventLog.log("FS", "Updated ${share.name} to ${targetMode.wireValue}")
+                val safeMode = ShareConfigStore.coerceMode(share.id, targetMode)
+                shareConfigStore.setShareMode(share.id, safeMode, enabled = true)
+                DebugEventLog.log("FS", "Updated ${share.name} to ${safeMode.wireValue}")
             }
         }
     }
@@ -824,12 +935,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchDocumentTreePicker(preset: PresetShareSpec?, targetMode: ShareMode) {
+        val isTailclip = preset?.id == ShareConfigStore.TAILCLIP_ID
+        val safeMode = if (isTailclip) targetMode else ShareMode.RO
+        if (isTailclip) {
+            // Ensure Download/TailClip exists so the SAF picker opens directly inside it.
+            runCatching {
+                val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                File(downloads, "TailClip").mkdirs()
+            }
+        }
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            val baseFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            // Only the built-in TailClip folder requests write permission; all others are read-flag only.
             addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                if (isTailclip && safeMode == ShareMode.RW) {
+                    baseFlags or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                } else {
+                    baseFlags
+                }
             )
             if (preset != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val initialUri = DocumentsContract.buildDocumentUri(
@@ -839,7 +964,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
             }
         }
-        pendingFolderRequest = PendingFolderRequest(preset = preset, targetMode = targetMode)
+        pendingFolderRequest = PendingFolderRequest(preset = preset, targetMode = safeMode)
         runCatching {
             documentTreeLauncher.launch(intent)
         }.onFailure {

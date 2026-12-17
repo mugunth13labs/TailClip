@@ -231,7 +231,7 @@ class FileExplorerServer(
                         JSONObject()
                             .put("id", share.id)
                             .put("name", share.name)
-                            .put("mode", share.mode.wireValue)
+                            .put("mode", ShareConfigStore.coerceMode(share.id, share.mode).wireValue)
                     )
                 }
                 val body = JSONObject().put("shares", arr).toString()
@@ -269,6 +269,8 @@ class FileExplorerServer(
             method == "PUT" && path == "/fs/write" -> {
                 val shareId = requireQueryParam(q, "share")
                 val relPath = requireQueryParam(q, "path")
+                // Write routes are mapped only for WritableBackend (tailclip RW); reject others before reading body.
+                store.requireWritableShare(shareId)
                 val contentLengthHeader = request.headers["content-length"]
                 val contentLength = contentLengthHeader?.trim()?.toLongOrNull()
                 if (contentLength == null || contentLength < 0L) {
@@ -313,6 +315,7 @@ class FileExplorerServer(
             method == "POST" && path == "/fs/mkdir" -> {
                 val shareId = requireQueryParam(q, "share")
                 val relPath = requireQueryParam(q, "path")
+                store.requireWritableShare(shareId)
                 store.mkdir(shareId, relPath)
                 writeJsonResponse(output, 200, "OK", """{"ok":true}""", keepAlive)
                 keepAlive
@@ -321,8 +324,13 @@ class FileExplorerServer(
             method == "DELETE" && path == "/fs/delete" -> {
                 val shareId = requireQueryParam(q, "share")
                 val relPath = requireQueryParam(q, "path")
-                store.delete(shareId, relPath)
-                writeJsonResponse(output, 200, "OK", """{"ok":true}""", keepAlive)
+                store.requireWritableShare(shareId)
+                val trashedTo = store.softDelete(shareId, relPath)
+                val body = JSONObject()
+                    .put("ok", true)
+                    .put("trashed_to", trashedTo)
+                    .toString()
+                writeJsonResponse(output, 200, "OK", body, keepAlive)
                 keepAlive
             }
 
@@ -330,6 +338,7 @@ class FileExplorerServer(
                 val shareId = requireQueryParam(q, "share")
                 val from = requireQueryParam(q, "from")
                 val to = requireQueryParam(q, "to")
+                store.requireWritableShare(shareId)
                 store.rename(shareId, from, to)
                 writeJsonResponse(output, 200, "OK", """{"ok":true}""", keepAlive)
                 keepAlive
