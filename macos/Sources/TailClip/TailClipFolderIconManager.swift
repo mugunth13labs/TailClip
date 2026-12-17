@@ -75,10 +75,10 @@ final class TailClipFolderIconManager: @unchecked Sendable {
         ) else { return }
 
         let nsContext = NSGraphicsContext(cgContext: bitmapContext, flipped: false)
-        NSGraphicsContext.saveGraphicsCurrent()
+        NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = nsContext
         glyph.draw(in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)), from: .zero, operation: .copy, fraction: 1.0)
-        NSGraphicsContext.restoreGraphicsCurrent()
+        NSGraphicsContext.restoreGraphicsState()
 
         guard let maskImage = bitmapContext.makeImage() else { return }
 
