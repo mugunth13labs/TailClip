@@ -588,7 +588,7 @@ struct PluginHostTests {
         )
 
         let titles = menuBar.menuItemTitles
-        #expect(titles.contains("  • Pixel 9 (1.0 MB free)"))
+        #expect(titles.contains("  • Pixel 9 (1 MB free)"))
         #expect(titles.contains("      Browse Photos"))
     }
 }

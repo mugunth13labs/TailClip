@@ -48,7 +48,7 @@ public class GalleryWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     // Date Scrubber
     private let dateScrubber = NSSlider()
-    private let dateTooltip = NSTextField(wrappingLabelWithTitle: "")
+    private let dateTooltip = NSTextField(wrappingLabelWithString: "")
 
     private var maxModifiedMs: Int64 = 0
 
