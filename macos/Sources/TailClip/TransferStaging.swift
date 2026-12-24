@@ -1,5 +1,23 @@
 import Foundation
 
+struct RemotePhotoServerInfo: Codable, Sendable, Equatable {
+    let host: String
+    let port: UInt16
+    let accessMode: String?
+
+    enum CodingKeys: String, CodingKey {
+        case host
+        case port
+        case accessMode = "access_mode"
+    }
+
+    init(host: String, port: UInt16, accessMode: String? = nil) {
+        self.host = host
+        self.port = port
+        self.accessMode = accessMode
+    }
+}
+
 struct ConnectedClientInfo: Codable, Sendable, Equatable, Identifiable {
     let id: UUID
     let name: String
@@ -7,6 +25,7 @@ struct ConnectedClientInfo: Codable, Sendable, Equatable, Identifiable {
     let connectedAt: Date
     let capabilities: [String]?
     let fsServer: RemoteFSServerInfo?
+    let photoServer: RemotePhotoServerInfo?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -15,6 +34,7 @@ struct ConnectedClientInfo: Codable, Sendable, Equatable, Identifiable {
         case connectedAt = "connected_at"
         case capabilities
         case fsServer = "fs_server"
+        case photoServer = "photo_server"
     }
 
     init(
@@ -23,7 +43,8 @@ struct ConnectedClientInfo: Codable, Sendable, Equatable, Identifiable {
         freeBytes: UInt64? = nil,
         connectedAt: Date = Date(),
         capabilities: [String]? = nil,
-        fsServer: RemoteFSServerInfo? = nil
+        fsServer: RemoteFSServerInfo? = nil,
+        photoServer: RemotePhotoServerInfo? = nil
     ) {
         self.id = id
         self.name = name
@@ -31,11 +52,17 @@ struct ConnectedClientInfo: Codable, Sendable, Equatable, Identifiable {
         self.connectedAt = connectedAt
         self.capabilities = capabilities
         self.fsServer = fsServer
+        self.photoServer = photoServer
     }
 
     var supportsFileExplorer: Bool {
         guard let fsServer, !fsServer.shares.isEmpty else { return false }
         return capabilities?.contains("fs-explorer") ?? false
+    }
+
+    var supportsPhotoExplorer: Bool {
+        guard photoServer != nil else { return false }
+        return capabilities?.contains("photo-explorer") ?? false
     }
 }
 

@@ -16,6 +16,8 @@ private func printUsage() {
       tailclip toggle       Toggle pause state
       tailclip browse [device]
                               Mount and open a connected Android device in Finder
+      tailclip photos [device]
+                              Open Photo Explorer for a connected Android device
       tailclip plugin list  List installed and available GitHub plugins
       tailclip plugin install <id> [--channel stable|dev]
                               Install a plugin from official TailClip GitHub Releases
@@ -521,6 +523,18 @@ default:
             config: config
         ) else { exit(1) }
         print(response.message ?? "Opened device in Finder.")
+        exit(0)
+
+    case "photos":
+        let deviceQuery = args.dropFirst().joined(separator: " ")
+        let normalizedQuery = deviceQuery.isEmpty ? nil : deviceQuery
+        guard let response = sendIPCCommand(
+            "photos",
+            device: normalizedQuery,
+            timeout: 15.0,
+            config: config
+        ) else { exit(1) }
+        print(response.message ?? "Opened Photo Explorer.")
         exit(0)
 
     default:

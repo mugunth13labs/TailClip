@@ -206,7 +206,33 @@ jq -n \
     ]
   }' > "${REGISTRY_PATH}"
 
+ENTRY_JSON_PATH="${BUILD_DIR}/plugin-entry-file-explorer.json"
+jq -n \
+  --arg id "${PLUGIN_ID}" \
+  --arg name "${PLUGIN_NAME}" \
+  --arg description "${PLUGIN_DESCRIPTION}" \
+  --arg version "${PLUGIN_VERSION}" \
+  --arg min_core_version "${MIN_CORE_VERSION}" \
+  --arg arch "${ARCH_LABEL}" \
+  --arg asset_url "${ASSET_URL}" \
+  --arg sha256 "${TARBALL_SHA256}" \
+  --argjson size "${TARBALL_SIZE}" \
+  --argjson capabilities "${CAPABILITIES_JSON}" \
+  '{
+    id: $id,
+    name: $name,
+    description: $description,
+    version: $version,
+    min_core_version: $min_core_version,
+    arch: $arch,
+    asset_url: $asset_url,
+    sha256: $sha256,
+    size: $size,
+    capabilities: $capabilities
+  }' > "${ENTRY_JSON_PATH}"
+
 echo "==> Built plugin release artifacts:"
 echo "    Tarball:  ${TARBALL_PATH} (${TARBALL_SIZE} bytes, arch=${ARCH_LABEL})"
 echo "    SHA-256:  ${SHA256_PATH} (${TARBALL_SHA256})"
 echo "    Registry: ${REGISTRY_PATH} (channel=${CHANNEL}, tag=${RELEASE_TAG})"
+echo "    Entry:    ${ENTRY_JSON_PATH}"
