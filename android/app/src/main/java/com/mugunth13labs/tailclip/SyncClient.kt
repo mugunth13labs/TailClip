@@ -21,6 +21,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import com.mugunth13labs.tailclip.fs.FsServerInfo
 import com.mugunth13labs.tailclip.fs.ShareConfigStore
+import com.mugunth13labs.tailclip.photos.PhotoServerInfo
 import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,6 +91,14 @@ class SyncClient(
 
     @Volatile
     private var currentFsServerInfo: FsServerInfo? = null
+
+    @Volatile
+    private var currentPhotoServerInfo: PhotoServerInfo? = null
+
+    fun updatePhotoServerInfo(photoServer: PhotoServerInfo?) {
+        currentPhotoServerInfo = photoServer
+        sendDeviceInfo(activeWebSocket)
+    }
 
     private var reconnectJob: Job? = null
     private var backoffMs: Long = INITIAL_BACKOFF_MS
@@ -263,7 +272,7 @@ class SyncClient(
     private fun sendDeviceInfo(webSocket: WebSocket? = activeWebSocket) {
         val ws = webSocket ?: return
         val freeBytes = mediaSaver.availableStorageBytes()
-        ws.send(buildDeviceInfoJson(freeBytes, currentFsServerInfo))
+        ws.send(buildDeviceInfoJson(freeBytes, currentFsServerInfo, currentPhotoServerInfo))
     }
 
     private suspend fun handleIncomingOffer(
@@ -695,7 +704,8 @@ class SyncClient(
 
         fun buildDeviceInfoJson(
             freeBytes: Long,
-            fsServer: FsServerInfo? = null
+            fsServer: FsServerInfo? = null,
+            photoServer: PhotoServerInfo? = null
         ): String {
             val activeShares = fsServer?.shares?.filter { it.isActive }.orEmpty()
             val caps = JSONArray().put("clipboard")
@@ -722,6 +732,19 @@ class SyncClient(
                         .put("shares", sharesArr)
                 )
             }
+
+            val photoInfo = photoServer
+            if (photoInfo != null && photoInfo.host.isNotBlank() && photoInfo.port > 0) {
+                caps.put("photo-explorer")
+                obj.put(
+                    "photo_server",
+                    JSONObject()
+                        .put("host", photoInfo.host)
+                        .put("port", photoInfo.port)
+                        .put("access_mode", photoInfo.accessMode)
+                )
+            }
+
             obj.put("capabilities", caps)
             return obj.toString()
         }

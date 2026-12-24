@@ -208,6 +208,45 @@ struct HTTPWebSocketServerTests {
     }
 
     @Test
+    func parseDeviceInfoWithPhotoServerAndSupportsPhotoExplorer() {
+        let payload = Data(#"{"type":"device_info","free_bytes":5000000000,"capabilities":["clipboard","photo-explorer"],"photo_server":{"host":"100.64.0.99","port":51234,"access_mode":"full"}}"#.utf8)
+        let parsed = HTTPWebSocketServer.parseDeviceInfoPayload(payload)
+        #expect(parsed != nil)
+        #expect(parsed?.freeBytes == 5000000000)
+        #expect(parsed?.capabilities == ["clipboard", "photo-explorer"])
+        #expect(parsed?.photoServer?.host == "100.64.0.99")
+        #expect(parsed?.photoServer?.port == 51234)
+        #expect(parsed?.photoServer?.accessMode == "full")
+
+        let clientInfo = ConnectedClientInfo(
+            id: UUID(),
+            name: "Pixel 9",
+            freeBytes: 5000000,
+            capabilities: ["clipboard", "photo-explorer"],
+            photoServer: parsed?.photoServer
+        )
+        #expect(clientInfo.supportsPhotoExplorer)
+
+        let clientWithoutPhotoServer = ConnectedClientInfo(
+            id: UUID(),
+            name: "Pixel 8",
+            freeBytes: 5000000,
+            capabilities: ["clipboard", "photo-explorer"],
+            photoServer: nil
+        )
+        #expect(!clientWithoutPhotoServer.supportsPhotoExplorer)
+
+        let clientWithoutCap = ConnectedClientInfo(
+            id: UUID(),
+            name: "Pixel 7",
+            freeBytes: 5000000,
+            capabilities: ["clipboard"],
+            photoServer: parsed?.photoServer
+        )
+        #expect(!clientWithoutCap.supportsPhotoExplorer)
+    }
+
+    @Test
     func clipUploadExpect100Continue507AndCleanup() async throws {
         let env = try makeEnv()
         defer {

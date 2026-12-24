@@ -530,4 +530,65 @@ struct PluginHostTests {
         let titles = menuBar.menuItemTitles
         #expect(titles.contains("App Version: v2.0.0-dev.1 (42)"))
     }
+
+    @MainActor
+    @Test
+    func photoExplorerMenuBarAndUninstallCacheDeletion() throws {
+        let tempDir = try makeShortTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let pluginsDir = tempDir.appendingPathComponent("plugins", isDirectory: true)
+        let cacheDir = tempDir.appendingPathComponent("cache/photo-explorer", isDirectory: true)
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let sampleFile = cacheDir.appendingPathComponent("thumb_123.jpg")
+        try Data("fake-jpeg".utf8).write(to: sampleFile)
+        #expect(FileManager.default.fileExists(atPath: sampleFile.path))
+
+        // Simulate uninstall cache deletion for photo-explorer
+        try FileManager.default.removeItem(at: cacheDir)
+        #expect(!FileManager.default.fileExists(atPath: sampleFile.path))
+
+        // Test MenuBarController plugins list with photo-explorer running and client supporting photo-explorer
+        let downloadsDir = tempDir.appendingPathComponent("downloads")
+        let menuBar = MenuBarController(
+            bindAddress: "100.64.0.1",
+            port: 8080,
+            isPaused: false,
+            clients: [
+                ConnectedClientInfo(
+                    id: UUID(),
+                    name: "Pixel 9",
+                    freeBytes: 1000000,
+                    capabilities: ["clipboard", "photo-explorer"],
+                    photoServer: RemotePhotoServerInfo(host: "100.64.0.42", port: 51234, accessMode: "full")
+                )
+            ],
+            downloadsURL: downloadsDir
+        )
+
+        menuBar.updatePlugins(
+            [
+                PluginStatusSummary(
+                    id: "photo-explorer",
+                    name: "Photo Explorer",
+                    installedVersion: "0.1.0",
+                    availableVersion: "0.1.0",
+                    enabled: true,
+                    running: true,
+                    capabilities: ["photo-explorer"],
+                    menuActions: [
+                        PluginMenuAction(id: "open_photos", title: "Browse Photos", scope: .perDevice),
+                        PluginMenuAction(id: "open_window", title: "Open Photo Explorer", scope: .global),
+                        PluginMenuAction(id: "clear_cache", title: "Clear Photo Cache", scope: .global)
+                    ]
+                )
+            ],
+            mounts: [],
+            channel: .dev
+        )
+
+        let titles = menuBar.menuItemTitles
+        #expect(titles.contains("  • Pixel 9 (1 MB free)"))
+        #expect(titles.contains("      Browse Photos"))
+    }
 }

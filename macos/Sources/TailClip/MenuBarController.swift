@@ -43,6 +43,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var onBrowseDevice: ((UUID) -> Void)?
     var onUnmountDevice: ((UUID) -> Void)?
     var onUnmountAllDevices: (() -> Void)?
+    var onBrowsePhotos: ((UUID) -> Void)?
+    var onOpenPhotoExplorer: (() -> Void)?
+    var onClearPhotoCache: (() -> Void)?
     var onInstallPlugin: ((String) -> Void)?
     var onUpdatePlugin: ((String) -> Void)?
     var onEnablePlugin: ((String) -> Void)?
@@ -175,6 +178,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         plugins.contains { $0.id == "file-explorer" && $0.running }
     }
 
+    private var isPhotoExplorerPluginRunning: Bool {
+        plugins.contains { $0.id == "photo-explorer" && $0.running }
+    }
+
     private func rebuildMenu() {
         menu.removeAllItems()
 
@@ -220,6 +227,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             menu.addItem(emptyItem)
         } else {
             let fsPluginRunning = isFileExplorerPluginRunning
+            let photoPluginRunning = isPhotoExplorerPluginRunning
             for client in clients {
                 let freeSuffix: String
                 if let free = client.freeBytes {
@@ -257,6 +265,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                         unmountItem.representedObject = client.id
                         menu.addItem(unmountItem)
                     }
+                }
+
+                if client.supportsPhotoExplorer && photoPluginRunning {
+                    let browsePhotosItem = NSMenuItem(
+                        title: isPaused ? "      Browse Photos (Paused)" : "      Browse Photos",
+                        action: isPaused ? nil : #selector(browsePhotosClicked(_:)),
+                        keyEquivalent: ""
+                    )
+                    if !isPaused {
+                        browsePhotosItem.target = self
+                        browsePhotosItem.representedObject = client.id
+                    }
+                    browsePhotosItem.isEnabled = !isPaused
+                    menu.addItem(browsePhotosItem)
                 }
             }
         }
@@ -419,6 +441,26 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                         pluginMenu.addItem(unmountAllItem)
                     }
 
+                    if plugin.id == "photo-explorer" {
+                        if plugin.running {
+                            let openPhotoItem = NSMenuItem(
+                                title: "Open Photo Explorer",
+                                action: #selector(openPhotoExplorerClicked),
+                                keyEquivalent: ""
+                            )
+                            openPhotoItem.target = self
+                            pluginMenu.addItem(openPhotoItem)
+                        }
+
+                        let clearCacheItem = NSMenuItem(
+                            title: "Clear Photo Cache",
+                            action: #selector(clearPhotoCacheClicked),
+                            keyEquivalent: ""
+                        )
+                        clearCacheItem.target = self
+                        pluginMenu.addItem(clearCacheItem)
+                    }
+
                     pluginMenu.addItem(.separator())
 
                     let uninstallItem = NSMenuItem(
@@ -546,6 +588,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func selectDevChannelClicked() {
         onSetPluginChannel?(.dev)
+    }
+
+    @objc private func browsePhotosClicked(_ sender: NSMenuItem) {
+        guard let deviceID = sender.representedObject as? UUID else { return }
+        onBrowsePhotos?(deviceID)
+    }
+
+    @objc private func openPhotoExplorerClicked() {
+        onOpenPhotoExplorer?()
+    }
+
+    @objc private func clearPhotoCacheClicked() {
+        onClearPhotoCache?()
     }
 
     @objc private func quitClicked() {

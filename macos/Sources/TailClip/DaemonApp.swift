@@ -111,6 +111,15 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         menuBar.onUnmountAllDevices = { [weak self] in
             self?.invokeFileExplorerAction("unmount_all", deviceID: nil)
         }
+        menuBar.onBrowsePhotos = { [weak self] deviceID in
+            self?.invokePhotoExplorerAction("open_photos", deviceID: deviceID)
+        }
+        menuBar.onOpenPhotoExplorer = { [weak self] in
+            self?.invokePhotoExplorerAction("open_window", deviceID: nil)
+        }
+        menuBar.onClearPhotoCache = { [weak self] in
+            self?.clearPhotoCacheAndPlugin()
+        }
         menuBar.onInstallPlugin = { [weak self] pluginID in
             guard let self else { return }
             Task { [weak self] in
@@ -451,6 +460,10 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
         }
         do {
             try manager.uninstallPlugin(id: id)
+            if id == "photo-explorer" {
+                let cacheDir = config.homeDirectory.appendingPathComponent("cache/photo-explorer", isDirectory: true)
+                try? FileManager.default.removeItem(at: cacheDir)
+            }
             var disabled = Set(config.disabledPlugins)
             disabled.remove(id)
             config.disabledPlugins = disabled.sorted()
@@ -459,6 +472,33 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
             return (true, nil)
         } catch {
             return (false, error.localizedDescription)
+        }
+    }
+
+    private func invokePhotoExplorerAction(_ actionID: String, deviceID: UUID?) {
+        guard let manager = pluginManager else { return }
+        Task.detached { [weak self] in
+            let result = await manager.invokeAction(
+                pluginID: "photo-explorer",
+                actionID: actionID,
+                deviceID: deviceID
+            )
+            if !result.ok, let err = result.error {
+                fputs("Plugin action '\(actionID)' failed: \(err)\n", stderr)
+            }
+            DispatchQueue.main.async {
+                self?.refreshMenuBar()
+            }
+        }
+    }
+
+    private func clearPhotoCacheAndPlugin() {
+        let cacheDir = config.homeDirectory.appendingPathComponent("cache/photo-explorer", isDirectory: true)
+        try? FileManager.default.removeItem(at: cacheDir)
+
+        let summaries = pluginManager?.pluginSummaries(disabledPlugins: Set(config.disabledPlugins)) ?? []
+        if let photoPlugin = summaries.first(where: { $0.id == "photo-explorer" }), photoPlugin.running {
+            invokePhotoExplorerAction("clear_cache", deviceID: nil)
         }
     }
 
@@ -492,6 +532,21 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
             return clients.first(where: { $0.name.localizedCaseInsensitiveContains(rawQuery) })
         }
         return clients.first(where: { $0.supportsFileExplorer }) ?? clients.first
+    }
+
+    private func resolveBrowsePhotosDevice(named query: String?) -> ConnectedClientInfo? {
+        let clients = server?.connectedClients() ?? []
+        if let rawQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines), !rawQuery.isEmpty {
+            if let uuid = UUID(uuidString: rawQuery),
+               let exactID = clients.first(where: { $0.id == uuid }) {
+                return exactID
+            }
+            if let exactName = clients.first(where: { $0.name.caseInsensitiveCompare(rawQuery) == .orderedSame }) {
+                return exactName
+            }
+            return clients.first(where: { $0.name.localizedCaseInsensitiveContains(rawQuery) })
+        }
+        return clients.first(where: { $0.supportsPhotoExplorer }) ?? clients.first
     }
 
     // MARK: - Pause, Config, Token
@@ -850,6 +905,30 @@ final class DaemonApp: NSObject, NSApplicationDelegate, ServerEventHandler, @unc
                 return buildControlResponse(
                     ok: result.ok,
                     message: result.ok ? "Browsing \(device.name) in Finder" : nil,
+                    error: result.error
+                )
+            }
+
+        case "photos", "plugin_photos":
+            let device = await MainActor.run { resolveBrowsePhotosDevice(named: request.device) }
+            guard let manager = pluginManager else {
+                return await MainActor.run {
+                    buildControlResponse(ok: false, error: "plugin_manager_unavailable")
+                }
+            }
+            let actionID = device != nil ? "open_photos" : "open_window"
+            let deviceID = device?.id
+            let result = await manager.invokeAction(
+                pluginID: "photo-explorer",
+                actionID: actionID,
+                deviceID: deviceID,
+                timeout: 12.0
+            )
+            return await MainActor.run {
+                self.refreshMenuBar()
+                return buildControlResponse(
+                    ok: result.ok,
+                    message: result.ok ? (device != nil ? "Browsing photos for \(device!.name)" : "Opened Photo Explorer") : nil,
                     error: result.error
                 )
             }

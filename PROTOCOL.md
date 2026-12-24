@@ -466,3 +466,64 @@ TailClip installs and updates plugins **exclusively** from `https://github.com/m
 - `dev` channel: latest release/pre-release via `https://api.github.com/repos/mugunth13labs/TailClip/releases?per_page=10`
 - Every `asset_url` MUST start with `https://github.com/mugunth13labs/TailClip/releases/download/`, redirects MUST stay on GitHub-owned HTTPS hosts, and `sha256` MUST match before extraction.
 
+---
+
+## 13. Photo Explorer Protocol (`photo-explorer`)
+
+### 13.1 Backwards-Compatible `device_info` Extension
+When advertising capabilities, Android devices supporting Photo Explorer include `"photo-explorer"` in `capabilities` and populate `photo_server`:
+```json
+{
+  "type": "device_info",
+  "free_bytes": 12345678900,
+  "capabilities": ["clipboard", "fs-explorer", "photo-explorer"],
+  "photo_server": {
+    "host": "100.64.0.42",
+    "port": 51234,
+    "access_mode": "full"
+  }
+}
+```
+- `photo_server` (`object | null`, optional): Present when `"photo-explorer"` is active; `null` or omitted when disabled.
+  - `host` (`string`): Android device's active Tailscale IPv4 address (`100.64.0.0/10`).
+  - `port` (`integer`): Ephemeral TCP port bound strictly to `host`.
+  - `access_mode` (`string`, optional): `"full"` or `"partial"`.
+
+### 13.2 Strict Read-Only Invariant
+The Photo Explorer HTTP server is **strictly read-only**:
+- Only `GET` requests and the read-only batch query `POST /photos/thumbs` are permitted.
+- Any mutating HTTP verb (`POST` excluding `/photos/thumbs`, `PUT`, `DELETE`, `PATCH`) MUST be rejected with `405 Method Not Allowed` (`{"error":"method_not_allowed"}`).
+
+### 13.3 Android `PhotoExplorerServer` HTTP/1.1 Endpoints
+All endpoints bind strictly to Android's Tailscale IPv4 (`100.64.0.0/10`) and require the **same 256-bit Bearer token** (`Authorization: Bearer <64-hex>`) using constant-time comparison (`401 Unauthorized` on failure).
+
+| Method & Path | Query Params / Body | Response / Semantics |
+|---|---|---|
+| `GET /photos/albums` | *(none)* | `200 OK` JSON: `{"albums":[{"id":1,"title":"Camera","count":42,"cover_media_id":1001}]}` |
+| `GET /photos/index` | `album_id` (optional), `cursor` (optional keyset cursor integer/string), `since_modified_ms` (optional int64), `limit` (optional int, default 200, max 1000) | `200 OK` JSON: `{"items":[{"media_id":1001,"album_id":1,"filename":"IMG_001.jpg","mime_type":"image/jpeg","size":2451200,"width":4000,"height":3000,"date_taken_ms":1734300000000,"modified_ms":1734300000000,"duration_ms":null}],"next_cursor":1042}` |
+| `POST /photos/thumbs` | `Content-Type: application/vnd.tailclip.thumbs-v1`<br>Binary request body: sequence of 8-byte big-endian `media_id` int64 values. | `200 OK` with binary response `application/vnd.tailclip.thumbs-v1`: sequence of records: `[media_id: int64 BE][status: uint8 (0=ok, 1=not_found)][jpeg_len: uint32 BE][jpeg_bytes...]`. |
+| `GET /photos/thumb` | `media_id` (int64), `size` (optional: `"thumb"` or `"preview"`, default `"thumb"`) | `200 OK` `image/jpeg` with thumbnail bytes (`404` if not found). |
+| `GET /photos/media` | `media_id` (int64) | Supports `Range: bytes=<start>-<end>` → `206 Partial Content` with `Content-Range: bytes <start>-<end>/<total>`, `Accept-Ranges: bytes`, `Content-Length`, `image/jpeg` or video MIME type. Without `Range` → `200 OK` full media bytes. |
+
+### 13.4 Plugin Manifest & Disk Cache
+- **Plugin Manifest (`manifest.json`):**
+  ```json
+  {
+    "id": "photo-explorer",
+    "name": "Photo Explorer",
+    "version": "0.1.0",
+    "executable": "tailclip-plugin-photos",
+    "capabilities": ["photo-explorer"],
+    "menu_actions": [
+      {"id": "open_photos", "title": "Browse Photos", "scope": "per_device"},
+      {"id": "open_window", "title": "Open Photo Explorer", "scope": "global"},
+      {"id": "clear_cache", "title": "Clear Photo Cache", "scope": "global"}
+    ]
+  }
+  ```
+- **Local Disk Cache:**
+  - Directory: `<TAILCLIP_HOME>/cache/photo-explorer` (POSIX `0700`).
+  - Cap: 500 MB LRU cache limit.
+  - Lifecycle: Wiped on plugin uninstall (`uninstallPlugin(id: "photo-explorer")`) and when the user clicks `"Clear Photo Cache"` in the menu bar.
+
+

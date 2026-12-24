@@ -46,6 +46,8 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.mugunth13labs.tailclip.photos.MediaAccessState
+import com.mugunth13labs.tailclip.photos.PhotoExplorerConfigStore
 import com.mugunth13labs.tailclip.databinding.ActivityMainBinding
 import com.mugunth13labs.tailclip.databinding.LayoutQuickSetupSheetBinding
 import com.mugunth13labs.tailclip.fs.PresetShareSpec
@@ -53,8 +55,10 @@ import com.mugunth13labs.tailclip.fs.SafTailclipWritableBackend
 import com.mugunth13labs.tailclip.fs.ShareConfigStore
 import com.mugunth13labs.tailclip.fs.ShareEntry
 import com.mugunth13labs.tailclip.fs.ShareMode
+import androidx.appcompat.widget.SwitchCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -72,6 +76,39 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var config: TailClipConfig
     private lateinit var shareConfigStore: ShareConfigStore
+    private lateinit var photoConfigStore: PhotoExplorerConfigStore
+    private lateinit var photoStatusDot: View
+    private lateinit var photoExplorerSwitch: SwitchCompat
+    private lateinit var photoStatusSubtitle: TextView
+    private lateinit var manageSelectedPhotosButton: TextView
+    private var latestPhotoEnabled: Boolean = false
+    private var suppressPhotoSwitchCallback: Boolean = false
+
+    private val requestPhotoPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        val access = photoConfigStore.resolveMediaAccessState()
+        if (access == MediaAccessState.NONE && latestPhotoEnabled) {
+            lifecycleScope.launch { photoConfigStore.setEnabled(false) }
+        }
+        renderPhotoExplorerCard()
+        notifyReconcilePhotoServer()
+    }
+
+    private fun requiredPhotoPermissions(): Array<String> {
+        return when {
+            Build.VERSION.SDK_INT >= 34 -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            )
+            Build.VERSION.SDK_INT == 33 -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO
+            )
+            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
 
     private var fieldsPopulated = false
     private var detailsExpanded = false
@@ -169,6 +206,46 @@ class MainActivity : AppCompatActivity() {
 
         config = TailClipConfig(this)
         shareConfigStore = ShareConfigStore(this)
+        photoConfigStore = PhotoExplorerConfigStore(this)
+
+        photoStatusDot = binding.photoStatusDot
+        photoExplorerSwitch = binding.photoExplorerSwitch
+        photoStatusSubtitle = binding.photoStatusSubtitle
+        manageSelectedPhotosButton = binding.manageSelectedPhotosButton
+
+        photoExplorerSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (!suppressPhotoSwitchCallback) {
+                if (isChecked) {
+                    latestPhotoEnabled = true
+                    lifecycleScope.launch { photoConfigStore.setEnabled(true) }
+                    if (photoConfigStore.resolveMediaAccessState() == MediaAccessState.NONE) {
+                        requestPhotoPermissionsLauncher.launch(requiredPhotoPermissions())
+                    } else {
+                        renderPhotoExplorerCard()
+                        notifyReconcilePhotoServer()
+                    }
+                } else {
+                    latestPhotoEnabled = false
+                    lifecycleScope.launch { photoConfigStore.setEnabled(false) }
+                    renderPhotoExplorerCard()
+                    notifyReconcilePhotoServer()
+                }
+            }
+        }
+
+        manageSelectedPhotosButton.setOnClickListener {
+            requestPhotoPermissionsLauncher.launch(requiredPhotoPermissions())
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                photoConfigStore.enabledFlow.collectLatest { enabled ->
+                    latestPhotoEnabled = enabled
+                    renderPhotoExplorerCard()
+                }
+            }
+        }
+
         setupInsets()
         setupMotionAndScroll()
         setupListeners()
@@ -184,6 +261,8 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshTailscaleRow()
         refreshQuickSetupSheetPills()
+        renderPhotoExplorerCard()
+        notifyReconcilePhotoServer()
         if (pendingApkFile != null && Build.VERSION.SDK_INT >= 26 && packageManager.canRequestPackageInstalls()) {
             val file = pendingApkFile
             pendingApkFile = null
@@ -1375,6 +1454,59 @@ class MainActivity : AppCompatActivity() {
                     binding.checkUpdatesButton.isEnabled = true
                     binding.checkUpdatesButton.text = getString(R.string.check_for_updates)
                     Toast.makeText(this@MainActivity, R.string.update_install_failed_toast, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun renderPhotoExplorerCard() {
+        suppressPhotoSwitchCallback = true
+        photoExplorerSwitch.isChecked = latestPhotoEnabled
+        suppressPhotoSwitchCallback = false
+
+        val access = photoConfigStore.resolveMediaAccessState()
+
+        val dotColorRes = when {
+            !latestPhotoEnabled -> R.color.switch_track_off
+            access != MediaAccessState.NONE -> R.color.dot_green
+            else -> R.color.dot_amber
+        }
+        val dotColor = ContextCompat.getColor(this, dotColorRes)
+        photoStatusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
+
+        val subtitleRes = when {
+            !latestPhotoEnabled -> R.string.photo_status_off
+            access == MediaAccessState.NONE -> R.string.photo_status_permission_required
+            access == MediaAccessState.FULL -> R.string.photo_status_full
+            else -> R.string.photo_status_partial
+        }
+        photoStatusSubtitle.text = getString(subtitleRes)
+
+        when {
+            latestPhotoEnabled && access == MediaAccessState.PARTIAL -> {
+                manageSelectedPhotosButton.visibility = View.VISIBLE
+                manageSelectedPhotosButton.text = getString(R.string.photo_manage_selected)
+            }
+            latestPhotoEnabled && access == MediaAccessState.NONE -> {
+                manageSelectedPhotosButton.visibility = View.VISIBLE
+                manageSelectedPhotosButton.text = getString(R.string.photo_grant_access)
+            }
+            else -> {
+                manageSelectedPhotosButton.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun notifyReconcilePhotoServer() {
+        lifecycleScope.launch {
+            val snapshot = config.configFlow.first()
+            val isPaired = snapshot.isPaired || TransferTracker.state.value.isPaired
+            if (isPaired) {
+                runCatching {
+                    val intent = Intent(this@MainActivity, SyncService::class.java).apply {
+                        action = "com.mugunth13labs.tailclip.action.RECONCILE_PHOTO_SERVER"
+                    }
+                    startService(intent)
                 }
             }
         }

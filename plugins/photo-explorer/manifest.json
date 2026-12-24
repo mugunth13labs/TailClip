@@ -1,0 +1,12 @@
+{
+  "id": "photo-explorer",
+  "name": "Photo Explorer",
+  "version": "0.1.0",
+  "executable": "tailclip-plugin-photos",
+  "capabilities": ["photo-explorer"],
+  "menu_actions": [
+    {"id": "open_photos", "title": "Browse Photos", "scope": "per_device"},
+    {"id": "open_window", "title": "Open Photo Explorer", "scope": "global"},
+    {"id": "clear_cache", "title": "Clear Photo Cache", "scope": "global"}
+  ]
+}

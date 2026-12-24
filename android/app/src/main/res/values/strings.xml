@@ -112,4 +112,15 @@
     <string name="up_to_date_toast">You are up to date! (v%1$s)</string>
     <string name="update_check_failed_toast">Failed to check for updates</string>
     <string name="update_install_failed_toast">Failed to install update</string>
+    <!-- Photo Explorer -->
+    <string name="section_photo_explorer">PHOTO EXPLORER</string>
+    <string name="photo_explorer_title">Photo Explorer</string>
+    <string name="photo_explorer_badge">READ-ONLY</string>
+    <string name="photo_status_off">Off — share photos &amp; videos read-only to Mac</string>
+    <string name="photo_status_permission_required">Permission required to share photos &amp; videos</string>
+    <string name="photo_status_full">Full library shared over Tailscale • Read-Only</string>
+    <string name="photo_status_partial">Selected photos only • Read-Only</string>
+    <string name="photo_grant_access">Grant Photo Access</string>
+    <string name="photo_manage_selected">Manage Selected Photos…</string>
 </resources>
+

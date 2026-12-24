@@ -28,6 +28,11 @@ import com.mugunth13labs.tailclip.fs.SafShareStore
 import com.mugunth13labs.tailclip.fs.SafTailclipWritableBackend
 import com.mugunth13labs.tailclip.fs.ShareConfigStore
 import com.mugunth13labs.tailclip.fs.ShareEntry
+import com.mugunth13labs.tailclip.photos.MediaAccessState
+import com.mugunth13labs.tailclip.photos.MediaStorePhotoRepository
+import com.mugunth13labs.tailclip.photos.PhotoExplorerConfigStore
+import com.mugunth13labs.tailclip.photos.PhotoExplorerServer
+import com.mugunth13labs.tailclip.photos.PhotoServerInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +50,9 @@ class SyncService : Service() {
     private lateinit var shareConfigStore: ShareConfigStore
     private lateinit var safShareStore: SafShareStore
     private lateinit var fileExplorerServer: FileExplorerServer
+    private lateinit var photoConfigStore: PhotoExplorerConfigStore
+    private lateinit var photoRepository: MediaStorePhotoRepository
+    private lateinit var photoExplorerServer: PhotoExplorerServer
     private lateinit var mediaSaver: MediaSaver
     private lateinit var syncClient: SyncClient
     private lateinit var notificationManager: NotificationManager
@@ -52,10 +60,14 @@ class SyncService : Service() {
     private val isForegroundStarted = AtomicBoolean(false)
     private val isSyncActive = AtomicBoolean(false)
     private val fsLifecycleLock = Any()
+    private val photoLifecycleLock = Any()
     private val uploadQueue = Channel<OutboundClip>(Channel.UNLIMITED)
 
     @Volatile
     private var latestEnabledShares: List<ShareEntry> = emptyList()
+
+    @Volatile
+    private var latestPhotoEnabled: Boolean = false
 
     @Volatile
     private var latestToken: String = ""
@@ -86,6 +98,13 @@ class SyncService : Service() {
             store = safShareStore,
             tokenProvider = { latestToken }
         )
+        photoConfigStore = PhotoExplorerConfigStore(this)
+        photoRepository = MediaStorePhotoRepository(this)
+        photoExplorerServer = PhotoExplorerServer(
+            repository = photoRepository,
+            configStore = photoConfigStore,
+            tokenProvider = { latestToken }
+        )
         mediaSaver = MediaSaver(this)
         syncClient = SyncClient(this, mediaSaver)
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -101,6 +120,7 @@ class SyncService : Service() {
                     syncClient.updateConfig(snapshot)
                 }
                 scheduleReconcileFileExplorerServer()
+                scheduleReconcilePhotoExplorerServer()
                 runCatching {
                     TileService.requestListeningState(
                         this@SyncService,
@@ -119,6 +139,13 @@ class SyncService : Service() {
         }
 
         serviceScope.launch {
+            photoConfigStore.enabledFlow.collectLatest { enabled ->
+                latestPhotoEnabled = enabled
+                scheduleReconcilePhotoExplorerServer()
+            }
+        }
+
+        serviceScope.launch {
             TransferTracker.state.collectLatest { state ->
                 if (isForegroundStarted.get()) {
                     val statusKey = persistentStatusKey(state)
@@ -133,6 +160,13 @@ class SyncService : Service() {
                     !fileExplorerServer.isRunning
                 ) {
                     scheduleReconcileFileExplorerServer()
+                }
+                if (state.connectionState == ConnectionState.CONNECTED &&
+                    !latestPaused &&
+                    latestPhotoEnabled &&
+                    !photoExplorerServer.isRunning
+                ) {
+                    scheduleReconcilePhotoExplorerServer()
                 }
 
                 handleTransferBatchNotification(state.transferBatch)
@@ -221,6 +255,10 @@ class SyncService : Service() {
                 DebugEventLog.log("SVC", "Sync service started")
                 startSyncIfNeeded()
             }
+
+            ACTION_RECONCILE_PHOTO_SERVER -> {
+                scheduleReconcilePhotoExplorerServer()
+            }
         }
 
         return START_STICKY
@@ -241,6 +279,10 @@ class SyncService : Service() {
             fileExplorerServer.stop()
         }
         syncClient.updateFsServerInfo(null)
+        synchronized(photoLifecycleLock) {
+            photoExplorerServer.stop()
+        }
+        syncClient.updatePhotoServerInfo(null)
         syncClient.stop()
         uploadQueue.close()
         serviceScope.cancel()
@@ -272,6 +314,7 @@ class SyncService : Service() {
                 latestEnabledShares = shareConfigStore.enabledShares()
                 TransferTracker.updateFromConfig(snap)
                 scheduleReconcileFileExplorerServer()
+                scheduleReconcilePhotoExplorerServer()
                 if (snap.isPaired) {
                     syncClient.start(snap)
                 } else {
@@ -312,6 +355,38 @@ class SyncService : Service() {
         }
     }
 
+    private fun scheduleReconcilePhotoExplorerServer() {
+        serviceScope.launch(Dispatchers.IO) {
+            reconcilePhotoExplorerServer()
+        }
+    }
+
+    private fun reconcilePhotoExplorerServer() {
+        val accessState = photoConfigStore.resolveMediaAccessState()
+        val shouldRun = isSyncActive.get() && !latestPaused && latestToken.isNotBlank() && latestPhotoEnabled && accessState != MediaAccessState.NONE
+        synchronized(photoLifecycleLock) {
+            if (shouldRun) {
+                val endpoint = runCatching { photoExplorerServer.start() }.getOrNull()
+                if (endpoint != null) {
+                    syncClient.updatePhotoServerInfo(
+                        PhotoServerInfo(
+                            host = endpoint.host,
+                            port = endpoint.port,
+                            accessMode = if (accessState == MediaAccessState.PARTIAL) "partial" else "full"
+                        )
+                    )
+                } else {
+                    syncClient.updatePhotoServerInfo(null)
+                }
+            } else {
+                if (photoExplorerServer.isRunning) {
+                    photoExplorerServer.stop()
+                }
+                syncClient.updatePhotoServerInfo(null)
+            }
+        }
+    }
+
     private fun shutdownService(stopStartId: Int? = null) {
         isSyncActive.set(false)
         isForegroundStarted.set(false)
@@ -323,6 +398,10 @@ class SyncService : Service() {
             fileExplorerServer.stop()
         }
         syncClient.updateFsServerInfo(null)
+        synchronized(photoLifecycleLock) {
+            photoExplorerServer.stop()
+        }
+        syncClient.updatePhotoServerInfo(null)
         syncClient.stop()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         if (stopStartId != null) {
@@ -650,6 +729,7 @@ class SyncService : Service() {
         const val ACTION_SHARE_SEND = "com.mugunth13labs.tailclip.action.SHARE_SEND"
         const val ACTION_SHARE_SEND_MULTIPLE = "com.mugunth13labs.tailclip.action.SHARE_SEND_MULTIPLE"
         const val ACTION_SEND_CLIPBOARD_TEXT = "com.mugunth13labs.tailclip.action.SEND_CLIPBOARD_TEXT"
+        const val ACTION_RECONCILE_PHOTO_SERVER = "com.mugunth13labs.tailclip.action.RECONCILE_PHOTO_SERVER"
         const val EXTRA_TRANSFER_ID = "transfer_id"
 
         private const val CHANNEL_SERVICE = "tailclip_service"

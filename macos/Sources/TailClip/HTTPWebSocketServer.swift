@@ -107,6 +107,7 @@ final class HTTPWebSocketServer: @unchecked Sendable {
         var freeBytes: UInt64?
         var capabilities: [String]?
         var fsServer: RemoteFSServerInfo?
+        var photoServer: RemotePhotoServerInfo?
         let connectedAt: Date
         var lastActivityAt: Date
         var lastPingSentAt: Date
@@ -129,7 +130,8 @@ final class HTTPWebSocketServer: @unchecked Sendable {
                 freeBytes: freeBytes,
                 connectedAt: connectedAt,
                 capabilities: capabilities,
-                fsServer: fsServer
+                fsServer: fsServer,
+                photoServer: photoServer
             )
         }
     }
@@ -138,6 +140,7 @@ final class HTTPWebSocketServer: @unchecked Sendable {
         let freeBytes: UInt64?
         let capabilities: [String]?
         let fsServer: RemoteFSServerInfo?
+        let photoServer: RemotePhotoServerInfo?
     }
 
     static func parseDeviceInfoPayload(_ data: Data) -> ParsedDeviceInfo? {
@@ -171,10 +174,22 @@ final class HTTPWebSocketServer: @unchecked Sendable {
             fsServer = nil
         }
 
+        let photoServer: RemotePhotoServerInfo?
+        if let rawPhoto = json["photo_server"] as? [String: Any],
+           let photoData = try? JSONSerialization.data(withJSONObject: rawPhoto, options: []),
+           let decodedPhoto = try? JSONDecoder().decode(RemotePhotoServerInfo.self, from: photoData),
+           !decodedPhoto.host.isEmpty,
+           decodedPhoto.port > 0 {
+            photoServer = decodedPhoto
+        } else {
+            photoServer = nil
+        }
+
         return ParsedDeviceInfo(
             freeBytes: freeBytes,
             capabilities: capabilities,
-            fsServer: fsServer
+            fsServer: fsServer,
+            photoServer: photoServer
         )
     }
 
@@ -1110,6 +1125,7 @@ final class HTTPWebSocketServer: @unchecked Sendable {
             session.freeBytes = parsed.freeBytes
             session.capabilities = parsed.capabilities
             session.fsServer = parsed.fsServer
+            session.photoServer = parsed.photoServer
             lock.unlock()
             eventHandler?.serverDidUpdateClients(connectedClients())
 

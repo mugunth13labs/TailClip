@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to attach assets to (e.g. v2.0.0-dev.1)'
+        description: 'Release tag to attach assets to (e.g. v2.1.0-dev.1)'
         required: true
         type: string
       plugin_only:
-        description: 'Build and upload only the file-explorer plugin and registry'
+        description: 'Build and upload only plugins and registry'
         required: false
         default: false
         type: boolean
@@ -169,7 +169,7 @@ jobs:
         run: |
           cd plugins/file-explorer && go test -v ./...
 
-      - name: Build file-explorer plugin and registry
+      - name: Build file-explorer plugin and entry
         env:
           RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
@@ -183,5 +183,79 @@ jobs:
           gh release upload "$RELEASE_TAG" \
             build/tailclip-plugin-file-explorer-macos.tar.gz \
             build/tailclip-plugin-file-explorer-macos.tar.gz.sha256 \
-            build/plugins-registry.json \
             --clobber
+
+      - name: Upload file-explorer plugin entry artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-entry-file-explorer
+          path: build/plugin-entry-file-explorer.json
+
+  plugin-photo-explorer:
+    runs-on: macos-latest
+    if: ${{ contains(inputs.tag || github.event.release.tag_name, '-') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run photo-explorer plugin Swift tests
+        run: |
+          cd plugins/photo-explorer && swift test
+
+      - name: Build photo-explorer plugin and entry
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          ./scripts/build-plugin-photos.sh --tag "$RELEASE_TAG"
+
+      - name: Upload plugin assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            build/tailclip-plugin-photo-explorer-macos.tar.gz \
+            build/tailclip-plugin-photo-explorer-macos.tar.gz.sha256 \
+            --clobber
+
+      - name: Upload photo-explorer plugin entry artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-entry-photo-explorer
+          path: build/plugin-entry-photo-explorer.json
+
+  publish-plugins-registry:
+    needs: [plugin-file-explorer, plugin-photo-explorer]
+    if: always() && needs.plugin-file-explorer.result == 'success' && (needs.plugin-photo-explorer.result == 'success' || needs.plugin-photo-explorer.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up jq
+        run: |
+          sudo apt-get update && sudo apt-get install -y jq
+
+      - name: Download file-explorer plugin entry
+        uses: actions/download-artifact@v4
+        with:
+          name: plugin-entry-file-explorer
+          path: build/
+        continue-on-error: true
+
+      - name: Download photo-explorer plugin entry
+        uses: actions/download-artifact@v4
+        with:
+          name: plugin-entry-photo-explorer
+          path: build/
+        continue-on-error: true
+
+      - name: Generate and upload plugins-registry.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          ./scripts/generate-plugins-registry.sh --tag "$RELEASE_TAG"
+          gh release upload "$RELEASE_TAG" build/plugins-registry.json --clobber
